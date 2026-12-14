@@ -195,10 +195,12 @@ PlasmoidItem {
     }
 
     fullRepresentation: FullView {
+        // plasmawindowed opens the window at its minimum size, so the minimum is the designed size
+        // (as Novrin Shield does).
         store: root
         Layout.preferredWidth: root.windowed ? 1120 : Kirigami.Units.gridUnit * 34
         Layout.preferredHeight: root.windowed ? 680 : Kirigami.Units.gridUnit * 26
-        Layout.minimumWidth: root.windowed ? 900 : Kirigami.Units.gridUnit * 30
-        Layout.minimumHeight: root.windowed ? 560 : Kirigami.Units.gridUnit * 24
+        Layout.minimumWidth: root.windowed ? 1120 : Kirigami.Units.gridUnit * 30
+        Layout.minimumHeight: root.windowed ? 680 : Kirigami.Units.gridUnit * 24
     }
 }

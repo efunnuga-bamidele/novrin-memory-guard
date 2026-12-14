@@ -234,10 +234,10 @@ sys.exit(0 if listed == {p.name for p in kit.glob("*.qml")} else 1)
 PY
 result "kit: qmldir lists every kit component (Tokens as a singleton)" $?
 
-grep -qF 'Layout.preferredWidth: root.windowed ? 1120' "${UI}/main.qml" && grep -qF 'Layout.minimumWidth: root.windowed ? 900' "${UI}/main.qml" \
+grep -qF 'Layout.preferredWidth: root.windowed ? 1120' "${UI}/main.qml" && grep -qF 'Layout.minimumWidth: root.windowed ? 1120' "${UI}/main.qml" \
     && grep -qF 'readonly property bool windowed: Plasmoid.formFactor === PlasmaCore.Types.Planar || Plasmoid.formFactor === PlasmaCore.Types.Application' "${UI}/main.qml" \
     && ! grep -qE 'Plasmoid\.title|^\s*title:' "${UI}/main.qml"
-result "window: 1120 wide (900 at least), the full view in a plasmawindowed window, title left to the plasmoid's name" $?
+result "window: 1120 by 680 and no smaller (plasmawindowed opens at the minimum), the full view in a plasmawindowed window, title left to the plasmoid's name" $?
 
 grep -qF 'Plasmoid.status: level === "high" ? PlasmaCore.Types.NeedsAttentionStatus' "${UI}/main.qml" \
     && grep -qF 'visible: root.level === "mild" || root.level === "high"' "${UI}/main.qml" \
