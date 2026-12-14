@@ -16,6 +16,8 @@ Item {
     property bool working: true      // a step is still to come (spinner row)
     property string result
     property string sub
+    property color errorColor: "#ff8a7a"
+    property string error            // a failed action's sentence, shown under the result
     property string tone: "unknown"
     property color toneColor: "#94a3b8"
     property string chip
@@ -77,6 +79,7 @@ Item {
     }
 
     Text {
+        textFormat: Text.PlainText
         id: label
         x: 18; y: 16
         width: tile.width - 36 - (tile.active ? 0 : 52)
@@ -93,6 +96,7 @@ Item {
         width: Math.min(tile.width * 0.58, tile.width - art.size - 64)
         spacing: 12
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: tile.verb
             wrapMode: Text.WordWrap
@@ -119,16 +123,16 @@ Item {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 34
                         spacing: 10
-                        Text { Layout.fillWidth: true; text: modelData.label; elide: Text.ElideRight; color: "#ffffff"; font.family: Tokens.family; font.pixelSize: 14 }
-                        Text { text: modelData.value; color: "#dfe4ff"; font.family: Tokens.family; font.pixelSize: 14; font.weight: Font.DemiBold }
-                        Text { Layout.preferredWidth: 18; horizontalAlignment: Text.AlignHCenter; text: "✓"; color: "#ffffff"; font.pixelSize: 15; font.weight: Font.Bold; Accessible.name: "done" }
+                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.label; elide: Text.ElideRight; color: "#ffffff"; font.family: Tokens.family; font.pixelSize: 14 }
+                        Text { textFormat: Text.PlainText; text: modelData.value; color: "#dfe4ff"; font.family: Tokens.family; font.pixelSize: 14; font.weight: Font.DemiBold }
+                        Text { textFormat: Text.PlainText; Layout.preferredWidth: 18; horizontalAlignment: Text.AlignHCenter; text: "✓"; color: "#ffffff"; font.pixelSize: 15; font.weight: Font.Bold; Accessible.name: "done" }
                     }
                 }
                 RowLayout {  // the step being read now
                     visible: tile.working
                     Layout.fillWidth: true
                     Layout.preferredHeight: 34
-                    Text { Layout.fillWidth: true; text: "…"; color: Tokens.secondary; font.family: Tokens.family; font.pixelSize: 14 }
+                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: "…"; color: Tokens.secondary; font.family: Tokens.family; font.pixelSize: 14 }
                     Rectangle {
                         Layout.preferredWidth: 14; Layout.preferredHeight: 14; Layout.rightMargin: 2
                         radius: 7
@@ -154,12 +158,14 @@ Item {
         anchors.margins: 18; anchors.bottomMargin: 14
         spacing: 4
         Text {
+            textFormat: Text.PlainText
             visible: tile.phase === "waiting"
             text: "waiting…"
             font.family: Tokens.family; font.pixelSize: 13
             color: Tokens.tertiary
         }
         Text {
+            textFormat: Text.PlainText
             visible: tile.phase === "finished"
             Layout.fillWidth: true
             text: tile.result
@@ -168,6 +174,7 @@ Item {
             color: Tokens.text
         }
         Text {
+            textFormat: Text.PlainText
             visible: tile.phase === "finished" && tile.sub !== ""
             Layout.fillWidth: true
             text: tile.sub
@@ -175,13 +182,22 @@ Item {
             font.family: Tokens.family; font.pixelSize: 12; font.weight: Font.Medium
             color: Tokens.secondary
         }
+        Text {
+            textFormat: Text.PlainText
+            visible: tile.phase === "finished" && tile.error !== ""
+            Layout.fillWidth: true
+            text: tile.error
+            wrapMode: Text.WordWrap
+            font.family: Tokens.family; font.pixelSize: 12
+            color: tile.errorColor
+        }
         RowLayout {
             visible: tile.phase === "finished"
             Layout.fillWidth: true
             Layout.minimumHeight: 32
             spacing: 8
             Rectangle { width: 8; height: 8; radius: 4; color: tile.toneColor }
-            Text { text: tile.chip; font.family: Tokens.family; font.pixelSize: 13; font.weight: Font.Medium; color: "#e6e9ff" }
+            Text { textFormat: Text.PlainText; text: tile.chip; font.family: Tokens.family; font.pixelSize: 13; font.weight: Font.Medium; color: "#e6e9ff" }
             Item { Layout.fillWidth: true }
             T.Button {
                 id: act
@@ -199,6 +215,7 @@ Item {
                     border.color: act.visualFocus ? Tokens.focus : Qt.rgba(1, 1, 1, 0.22)
                 }
                 contentItem: Text {
+                    textFormat: Text.PlainText
                     id: actText
                     text: act.text
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter

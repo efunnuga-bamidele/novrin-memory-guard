@@ -133,7 +133,7 @@ logic "${FAKE}" <<'JS'
 const st = JSON.parse(require("child_process").execFileSync(args[0], ["status"]).toString());
 const log = JSON.parse(require("child_process").execFileSync(args[0], ["log", "--days", "7"]).toString());
 const rows = L.logRows(log.entries);
-const ok = L.pressure(st) === 4 && L.gb(st.memory.available) === "3.6 GB" && rows.length === 3
+const ok = L.pressure(st) === 4 && L.gb(st.memory.available) === "3.4 GB" && rows.length === 3
   && rows[0].what === "Resumed file indexing. Memory pressure 2%." && rows[2].what.startsWith("Memory got tight");
 process.exit(ok ? 0 : 1);
 JS
@@ -255,6 +255,46 @@ result "desktop entry: Memory Guard, Memory watchdog, opens plasmawindowed org.n
 
 ! grep -qE 'on[A-Za-z]+Changed: *(\{ *)?if \(expanded\)' "${UI}/main.qml"
 result "onExpandedChanged reads root.expanded, not a bare expanded" $?
+
+# GB is 2^30 bytes with one decimal (docs/cli.md).
+out="$(logic <<'JS'
+console.log(L.gb(4100000000) + "|" + L.gb(1073741824));
+JS
+)"
+[[ "${out}" == "3.8 GB|1.0 GB" ]]
+result "gb(): a GB is 2^30 bytes, one decimal (4100000000 -> 3.8 GB)" $?
+
+python3 - "${UI}/main.qml" <<'PY'
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+bad = []
+for verb in ("pause", "resume"):
+    m = re.search(r'mg\(\["%s"\], answer => \{(.*?)\}\);' % verb, src, re.S)
+    if not m or "errorOf(answer" not in m.group(1) or "backgroundError" not in m.group(1): bad.append(verb)
+sys.exit(0 if not bad else 1)
+PY
+result "pause and resume keep the command's error (errorOf into backgroundError)" $?
+
+grep -q 'error: isBackground ? view.store.backgroundError' "${UI}/FullView.qml"
+result "the Background tile shows backgroundError" $?
+
+# Text from the CLI's JSON (app names, log sentences, errors) must not render markup: every Text
+# item says textFormat: Text.PlainText.
+python3 - "${UI}" <<'PY'
+import pathlib, re, sys
+bad = []
+for f in sorted(pathlib.Path(sys.argv[1]).rglob("*.qml")):
+    s = f.read_text(encoding="utf-8")
+    for m in re.finditer(r"(?<![.\w])Text \{", s):
+        i, depth = m.end(), 1
+        while depth:
+            depth += {"{": 1, "}": -1}.get(s[i], 0); i += 1
+        if "textFormat: Text.PlainText" not in s[m.end():i]:
+            bad.append(f"{f.name}:{s.count(chr(10), 0, m.start()) + 1}")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "every Text item is PlainText" $?
 
 if command -v qmllint >/dev/null 2>&1; then
     qmllint "${UI}"/*.qml "${UI}"/kit/*.qml >/dev/null 2>&1

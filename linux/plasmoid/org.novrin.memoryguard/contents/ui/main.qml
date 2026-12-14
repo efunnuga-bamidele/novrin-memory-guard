@@ -25,6 +25,7 @@ PlasmoidItem {
     property var pending: ({})           // source name -> function(answer)
     property int runs: 0
     property string acting: ""           // "pause", "resume" or "close" while one runs
+    property string backgroundError: ""  // the last pause/resume error sentence, "" after a success
     property var closed: ({})            // group id -> "Closed" or the error sentence
     property var logEntries: []
     property bool logRead: false
@@ -140,12 +141,20 @@ PlasmoidItem {
     function pauseBackground() {
         if (acting !== "") return;
         acting = "pause";
-        mg(["pause"], answer => { root.acting = ""; root.refreshStatus(); });
+        mg(["pause"], answer => {
+            root.acting = "";
+            root.backgroundError = answer.code === 0 ? "" : errorOf(answer, i18n("Could not pause file indexing."));
+            root.refreshStatus();
+        });
     }
     function resumeBackground() {
         if (acting !== "") return;
         acting = "resume";
-        mg(["resume"], answer => { root.acting = ""; root.refreshStatus(); });
+        mg(["resume"], answer => {
+            root.acting = "";
+            root.backgroundError = answer.code === 0 ? "" : errorOf(answer, i18n("Could not resume file indexing."));
+            root.refreshStatus();
+        });
     }
     function readLog() {
         logRead = false;

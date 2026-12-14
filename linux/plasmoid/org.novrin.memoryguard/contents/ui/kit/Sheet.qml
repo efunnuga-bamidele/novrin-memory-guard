@@ -37,6 +37,7 @@ Item {
             anchors.margins: 24
             spacing: 12
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: sheet.title
                 font.family: Tokens.family; font.pixelSize: 22; font.weight: Font.Bold
@@ -58,6 +59,7 @@ Item {
                     border.color: done.visualFocus ? Tokens.focus : Qt.rgba(1, 1, 1, 0.22)
                 }
                 contentItem: Text {
+                    textFormat: Text.PlainText
                     text: done.text
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                     font.family: Tokens.family; font.pixelSize: 14; font.weight: Font.DemiBold
