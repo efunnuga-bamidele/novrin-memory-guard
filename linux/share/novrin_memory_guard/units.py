@@ -1,0 +1,275 @@
+"""The user's cgroup tree: units, app groups, the background jobs, and freeze/thaw/stop."""
+
+import os
+import re
+import time
+from dataclasses import dataclass
+
+from . import env, state
+
+# The background jobs Memory Guard may pause: unit -> (name, phrase used inside a sentence).
+PAUSABLE = {
+    "kde-baloo.service": ("File indexing", "file indexing"),
+    "novrin-shield-scan.service": ("Shield scan", "the Shield scan"),
+    "novrin-shield-realtime.service": ("Shield download check", "the Shield download check"),
+}
+
+CONTAINER_RE = re.compile(r"^libpod-([0-9a-f]{12,})\.scope$")
+APP_SCOPE_RE = re.compile(r"^app-(.+)-[^-]+\.scope$")
+APP_SERVICE_RE = re.compile(r"^app-(.+?)(?:@.*)?\.service$")
+
+
+@dataclass
+class Unit:
+    name: str      # unit name as systemd knows it (escapes kept, e.g. \x2d)
+    rel: str       # path below the cgroup root, e.g. user@1000.service/app.slice/x.scope
+    path: str      # full cgroup directory
+    bytes: int     # memory.current
+
+
+def unescape(text):
+    return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), text)
+
+
+def _read_int(path):
+    try:
+        with open(path, encoding="ascii") as f:
+            return int(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def walk():
+    """Every unit cgroup (.service / .scope) under the user's slice; slices and the user manager are opened."""
+    out = []
+
+    def visit(directory, rel):
+        try:
+            entries = sorted(os.scandir(directory), key=lambda e: e.name)
+        except OSError:
+            return
+        for e in entries:
+            if not e.is_dir(follow_symlinks=False):
+                continue
+            r = f"{rel}/{e.name}" if rel else e.name
+            if e.name.endswith(".slice") or (not rel and e.name.startswith("user@") and e.name.endswith(".service")):
+                visit(e.path, r)
+            elif e.name.endswith((".scope", ".service")):
+                out.append(Unit(e.name, r, e.path, _read_int(os.path.join(e.path, "memory.current")) or 0))
+
+    visit(env.cgroup_root(), "")
+    return out
+
+
+def find(units, name):
+    for u in units:
+        if u.name == name:
+            return u
+    return None
+
+
+def _parents(u):
+    return u.rel.split("/")[:-1]
+
+
+def is_frozen(u):
+    text = env.read_text(os.path.join(u.path, "cgroup.events")) if u else None
+    return bool(text) and re.search(r"^frozen 1$", text, re.M) is not None
+
+
+def cpu_usage(u):
+    text = env.read_text(os.path.join(u.path, "cpu.stat")) or ""
+    m = re.search(r"^usage_usec (\d+)$", text, re.M)
+    return int(m.group(1)) if m else None
+
+
+# --- names -----------------------------------------------------------------------------------------
+
+def _desktop_name(path):
+    section = None
+    for line in (env.read_text(path) or "").splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            section = line
+        elif section == "[Desktop Entry]" and line.startswith("Name="):
+            return line[5:].strip() or None
+    return None
+
+
+def desktop_entry(app_id):
+    """(desktop id, Name=) for an app id: exact file first, then a case-insensitive '…<.id>' match."""
+    dirs = [os.path.join(d, "applications") for d in env.data_dirs()]
+    for d in dirs:
+        p = os.path.join(d, f"{app_id}.desktop")
+        if os.path.isfile(p):
+            name = _desktop_name(p)
+            if name:
+                return app_id, name
+    want = app_id.lower()
+    for d in dirs:
+        try:
+            files = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for f in files:
+            stem = f[:-8] if f.endswith(".desktop") else None
+            if stem and (stem.lower() == want or stem.lower().endswith("." + want)):
+                name = _desktop_name(os.path.join(d, f))
+                if name:
+                    return stem, name
+    return None
+
+
+def container_name(full_hash):
+    r = env.run([env.tool("podman"), "inspect", "--format", "{{.Name}}", full_hash], timeout=5)
+    name = r.stdout.strip() if r and r.returncode == 0 else ""
+    return f"{name} (container)" if name else f"Container {full_hash[:12]}"
+
+
+# --- groups ----------------------------------------------------------------------------------------
+
+def listed(u):
+    """session.slice, init.scope and the guard itself are never shown."""
+    return "session.slice" not in _parents(u) and u.name not in ("init.scope", env.GUARD_UNIT)
+
+
+def classify(u, cache):
+    """(id, name, kind, closable) for one unit. `cache` keeps looked-up names between calls."""
+    m = CONTAINER_RE.match(u.name)
+    if m:
+        key = ("container", m.group(1))
+        if key not in cache:
+            cache[key] = container_name(m.group(1))
+        return u.name, cache[key], "container", False
+    in_app = "app.slice" in _parents(u)
+    am = (APP_SCOPE_RE.match(u.name) or APP_SERVICE_RE.match(u.name)) if in_app else None
+    if am:
+        app_id = unescape(am.group(1))
+        for prefix in ("flatpak-", "gnome-"):
+            if app_id.startswith(prefix) and len(app_id) > len(prefix):
+                app_id = app_id[len(prefix):]
+        key = ("app", app_id)
+        if key not in cache:
+            cache[key] = desktop_entry(app_id) or (app_id, app_id)
+        gid, name = cache[key]
+        return gid, name, "app", True
+    if u.name in PAUSABLE:
+        name = PAUSABLE[u.name][0]
+    else:
+        name = unescape(u.name.rsplit(".", 1)[0])
+    return u.name, name, "service", in_app
+
+
+def groups(units, cache=None):
+    """All listed groups, largest first."""
+    cache = {} if cache is None else cache
+    by_id = {}
+    for u in units:
+        if not listed(u):
+            continue
+        gid, name, kind, closable = classify(u, cache)
+        g = by_id.setdefault(gid, {"id": gid, "name": name, "kind": kind, "bytes": 0, "units": [],
+                                   "closable": closable})
+        g["bytes"] += u.bytes
+        g["units"].append(u.name)
+    return sorted(by_id.values(), key=lambda g: (-g["bytes"], g["id"]))
+
+
+def short_name(group):
+    """The word used in "Close Chrome" and "Chrome, 4.1 GB": the first word of the name, or for an app
+    the word of its name that matches the last part of its id ("Google Chrome", com.google.Chrome)."""
+    name = group["name"]
+    words = name.split()
+    if group.get("kind") == "app":
+        last = group["id"].rsplit(".", 1)[-1]
+        if name == group["id"]:
+            return last
+        for w in words:
+            if w.lower() == last.lower():
+                return w
+    return words[0] if words else name
+
+
+# --- background jobs -------------------------------------------------------------------------------
+
+def show(unit_names):
+    """systemctl --user show for these units: name -> {LoadState, ActiveState}, or None when unreadable."""
+    r = env.run([env.tool("systemctl"), "--user", "show", "-p", "Id,LoadState,ActiveState", *unit_names])
+    if r is None or r.returncode != 0 or not r.stdout.strip():
+        return None
+    out = {}
+    for block in re.split(r"\n\s*\n", r.stdout.strip()):
+        props = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if props.get("Id"):
+            out[props["Id"]] = props
+    return out
+
+
+def background(units, paused=None, now=None):
+    """The installed pausable jobs and their state, or None when systemd could not be asked."""
+    now = time.time() if now is None else now
+    info = show(list(PAUSABLE))
+    if info is None:
+        return None
+    paused = state.load_paused() if paused is None else paused
+    samples = state.read_json("cpu.json", {})
+    out = []
+    for name, (label, _) in PAUSABLE.items():
+        props = info.get(name, {})
+        if props.get("LoadState") != "loaded":
+            continue
+        u = find(units, name)
+        active = props.get("ActiveState") in ("active", "activating", "reloading")
+        if u is not None and is_frozen(u):
+            st = "paused"
+        elif not active or u is None:
+            st = "inactive"
+        else:
+            usage = cpu_usage(u)
+            idle = state.observe_cpu(samples, name, usage, now) if usage is not None else None
+            st = "idle" if idle else "running"
+        p = paused.get(name) if st == "paused" else None
+        out.append({"unit": name, "name": label, "state": st,
+                    "pausedBy": p.get("by") if p else None, "pausedSince": p.get("since") if p else None})
+    try:
+        state.write_json("cpu.json", samples)
+    except OSError:
+        pass
+    return out
+
+
+# --- freeze / thaw / stop --------------------------------------------------------------------------
+
+def freeze_refusal(unit, rel):
+    """Why a unit must never be frozen, or None. Apps in app.slice, anything in session.slice
+    (Plasma, KWin), containers (they hold the user's terminals) and the guard itself."""
+    parents = rel.split("/")[:-1]
+    if unit == env.GUARD_UNIT:
+        return "itself"
+    if "session.slice" in parents:
+        return "session"
+    if "app.slice" in parents and unit not in PAUSABLE:
+        return "app"
+    if CONTAINER_RE.match(unit):
+        return "container"
+    return None
+
+
+def freeze(u):
+    if freeze_refusal(u.name, u.rel):
+        return False
+    r = env.run([env.tool("systemctl"), "--user", "freeze", u.name], timeout=30)
+    return r is not None and r.returncode == 0
+
+
+def thaw(unit_name):
+    """Thaws a unit; True when it is no longer frozen (or no longer running)."""
+    r = env.run([env.tool("systemctl"), "--user", "thaw", unit_name], timeout=30)
+    if r is not None and r.returncode == 0:
+        return True
+    return not is_frozen(find(walk(), unit_name))
+
+
+def stop(unit_names):
+    r = env.run([env.tool("systemctl"), "--user", "stop", *unit_names], timeout=60)
+    return r is not None and r.returncode == 0
