@@ -91,8 +91,9 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 14
-                Text { text: i18n("Memory Guard"); font.family: Kit.Tokens.family; font.pixelSize: view.width < 1000 ? 38 : 48; font.weight: 750; color: Kit.Tokens.text }
+                Text { textFormat: Text.PlainText; text: i18n("Memory Guard"); font.family: Kit.Tokens.family; font.pixelSize: view.width < 1000 ? 38 : 48; font.weight: 750; color: Kit.Tokens.text }
                 Text {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: i18n("Watches your PC's memory and steps in before it runs out, so the desktop keeps answering.")
                     wrapMode: Text.WordWrap
@@ -114,7 +115,7 @@ Item {
                             color: Qt.rgba(parent.tint.r, parent.tint.g, parent.tint.b, 0.18)
                             Kirigami.Icon { anchors.centerIn: parent; width: 16; height: 16; source: modelData.icon; isMask: true; color: modelData.tint }
                         }
-                        Text { Layout.fillWidth: true; text: modelData.text; wrapMode: Text.WordWrap; font.family: Kit.Tokens.family; font.pixelSize: 15; color: Kit.Tokens.text }
+                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.text; wrapMode: Text.WordWrap; font.family: Kit.Tokens.family; font.pixelSize: 15; color: Kit.Tokens.text }
                     }
                 }
                 Rectangle {  // the live line from status
@@ -128,9 +129,10 @@ Item {
                         width: 8; height: 8; radius: 4
                         color: view.store.status.guard && view.store.status.guard.running ? Logic.toneColor("ok") : Logic.toneColor("unknown")
                     }
-                    Text { id: live; x: 30; anchors.verticalCenter: parent.verticalCenter; text: view.liveLine(); font.family: Kit.Tokens.family; font.pixelSize: 14; color: Qt.rgba(226 / 255, 232 / 255, 1, 0.86) }
+                    Text { textFormat: Text.PlainText; id: live; x: 30; anchors.verticalCenter: parent.verticalCenter; text: view.liveLine(); font.family: Kit.Tokens.family; font.pixelSize: 14; color: Qt.rgba(226 / 255, 232 / 255, 1, 0.86) }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     visible: view.store.checkError !== ""
                     Layout.fillWidth: true
                     text: view.store.checkError
@@ -141,7 +143,7 @@ Item {
             }
         }
 
-        Text {  // Done: the headline
+        Text { textFormat: Text.PlainText;  // Done: the headline
             id: headline
             visible: view.store.phase === "done"
             width: parent.width
@@ -192,6 +194,8 @@ Item {
                     tone: info.result ? info.result.tone : "unknown"
                     toneColor: Logic.toneColor(tone)
                     chip: info.result ? info.result.chip : ""
+                    error: isBackground ? view.store.backgroundError : ""
+                    errorColor: Logic.toneColor("attention")
                     actionLabel: view.store.phase !== "done" ? ""
                         : modelData.id === "apps" ? i18n("Close an app…")
                         : isBackground ? (view.store.anyPaused ? i18n("Resume") : i18n("Pause now"))
@@ -223,6 +227,7 @@ Item {
         anchors.fill: parent
         title: i18n("Close an app")
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.bottomMargin: 8
             text: i18n("Memory Guard asks the app to quit. Browsers reopen their tabs next time; unsaved work in other apps may be lost.")
@@ -231,6 +236,7 @@ Item {
             color: Kit.Tokens.secondary
         }
         Text {
+            textFormat: Text.PlainText
             visible: view.closable.length === 0
             text: i18n("No apps to close right now.")
             font.family: Kit.Tokens.family; font.pixelSize: 14
@@ -244,9 +250,10 @@ Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 48
                 spacing: 12
-                Text { Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight; font.family: Kit.Tokens.family; font.pixelSize: 15; color: Kit.Tokens.text }
-                Text { text: Logic.gb(modelData.bytes); font.family: Kit.Tokens.family; font.pixelSize: 14; font.weight: Font.DemiBold; color: Qt.rgba(226 / 255, 232 / 255, 1, 0.86) }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight; font.family: Kit.Tokens.family; font.pixelSize: 15; color: Kit.Tokens.text }
+                Text { textFormat: Text.PlainText; text: Logic.gb(modelData.bytes); font.family: Kit.Tokens.family; font.pixelSize: 14; font.weight: Font.DemiBold; color: Qt.rgba(226 / 255, 232 / 255, 1, 0.86) }
                 Text {
+                    textFormat: Text.PlainText
                     visible: outcome !== ""
                     Layout.maximumWidth: 200
                     text: outcome
@@ -270,6 +277,7 @@ Item {
                         border.color: Kit.Tokens.focus
                     }
                     contentItem: Text {
+                        textFormat: Text.PlainText
                         text: closeButton.text
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                         font.family: Kit.Tokens.family; font.pixelSize: 14; font.weight: Font.DemiBold
@@ -296,6 +304,7 @@ Item {
                 width: ListView.view.width
                 spacing: 14
                 Text {
+                    textFormat: Text.PlainText
                     Layout.preferredWidth: 120
                     Layout.alignment: Qt.AlignTop
                     text: { const d = new Date(modelData.time); return isNaN(d.getTime()) ? modelData.time : d.toLocaleString(Qt.locale(), Locale.ShortFormat); }
@@ -304,6 +313,7 @@ Item {
                     topPadding: 6; bottomPadding: 6
                 }
                 Text {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: modelData.what
                     wrapMode: Text.WordWrap
@@ -314,12 +324,14 @@ Item {
             }
         }
         Text {
+            textFormat: Text.PlainText
             visible: view.store.logRead && view.store.logEntries.length === 0
             text: i18n("Nothing happened in the last 7 days.")
             font.family: Kit.Tokens.family; font.pixelSize: 14
             color: Kit.Tokens.secondary
         }
         Text {
+            textFormat: Text.PlainText
             Layout.topMargin: 8
             text: i18n("Kept in ~/.local/state/novrin-memory-guard, up to 20 MB.")
             font.family: Kit.Tokens.family; font.pixelSize: 13

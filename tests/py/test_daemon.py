@@ -110,6 +110,15 @@ class Notify(GuardCase):
     BODY = ("Biggest now: Google Chrome 4.1 GB, Claude 3.5 GB, android-build (container) 1.2 GB. "
             "Background work is paused.")
 
+    def test_body_escapes_markup(self):
+        self.host.desktop("com.google.Chrome", "<b>Chrome</b> & Co", where="flatpak")
+        self.host.set_pressure(30.0)
+        self.guard.on_trigger("high")
+        settle()
+        body = self.host.calls("notify-send")[0][-1]
+        self.assertIn("&lt;b&gt;Chrome&lt;/b&gt; &amp; Co", body)
+        self.assertNotIn("<b>", body)
+
     def test_one_per_ten_minutes_exact_arguments(self):
         self.host.set_pressure(30.0)
         self.guard.on_trigger("high")

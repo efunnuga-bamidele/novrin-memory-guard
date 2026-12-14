@@ -67,6 +67,7 @@ T.AbstractButton {
     }
     contentItem: Item {
         Text {
+            textFormat: Text.PlainText
             // Label fitting: max width 72; one long word gets smaller, words wrap to two lines.
             readonly property bool longWord: control.text.indexOf(" ") < 0 && control.text.length >= 9
             anchors.centerIn: parent

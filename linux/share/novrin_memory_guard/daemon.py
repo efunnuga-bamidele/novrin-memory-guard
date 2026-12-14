@@ -1,5 +1,6 @@
 """The watchdog: waits on kernel memory-pressure triggers, pauses background jobs, warns, keeps a log."""
 
+import html
 import os
 import select
 import signal
@@ -133,7 +134,7 @@ class Guard:
         argv = [env.tool("notify-send"), "--app-name=Memory Guard", "--icon=org.novrin.memoryguard"]
         if closable:
             argv.append(f"--action=close=Close {units.short_name(closable)}")
-        argv += ["--action=open=Open Memory Guard", "--wait", "Memory is running low", body]
+        argv += ["--action=open=Open Memory Guard", "--wait", "Memory is running low", html.escape(body, quote=False)]
         state.action("notify", f"Warned that memory is running low. {body}")
         try:
             proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

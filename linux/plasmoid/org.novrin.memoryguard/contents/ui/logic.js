@@ -66,7 +66,7 @@ function replay(events, shown) {
     return { tiles: tiles, active: active, stepsShown: stepsShown, stepsTotal: stepsTotal, done: done };
 }
 
-function gb(bytes) { return (Number(bytes) / 1e9).toFixed(1) + " GB"; }
+function gb(bytes) { return (Number(bytes) / 1073741824).toFixed(1) + " GB"; }
 function pressure(status) {
     var p = status && status.pressure && status.pressure.some;
     return p && typeof p.avg10 === "number" ? Math.round(p.avg10) : null;
