@@ -49,6 +49,10 @@ def main(argv):
         _print({"ok": False, "error": USAGE})
         return 2
 
+    if cmd in ("status", "pause"):
+        # The window polls status every 10 s, so an expired pause is thawed even with the watchdog
+        # down. The guard's own cap is left to a running watchdog, which also starts its cooldown.
+        actions.thaw_expired(guard=report.guard_running() is not True)
     if cmd == "status":
         _print(report.status())
     elif cmd == "check":

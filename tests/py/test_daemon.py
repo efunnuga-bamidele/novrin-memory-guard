@@ -1,12 +1,13 @@
 """The watchdog's rules: leftovers on start, caps, calm thaw, notifications and their replies."""
 
 import json
+import os
 import threading
 import time
 
 from fakehost import MANAGER, HostCase
 
-from novrin_memory_guard import daemon, state
+from novrin_memory_guard import daemon, state, units
 
 BALOO = f"{MANAGER}/background.slice/kde-baloo.service"
 SCAN = f"{MANAGER}/background.slice/novrin-shield-scan.service"
@@ -104,6 +105,48 @@ class Calm(GuardCase):
             self.clock.t += 60
         self.assertEqual(self.host.verb_calls("thaw"), [])
         self.assertTrue(self.host.frozen(BALOO))
+
+    def test_calm_thaw_without_pressure_file(self):
+        os.remove(self.host.p("proc/pressure/memory"))
+        self.paused(BALOO, "guard", 0)
+        self.guard.on_tick()
+        self.clock.t += 60
+        self.guard.on_tick()
+        self.assertEqual(self.host.verb_calls("thaw"), [["kde-baloo.service"]])
+        self.assertEqual(state.load_paused(), {})
+
+
+class Triggers(GuardCase):
+    def test_same_level_triggers_log_once_per_30_s(self):
+        self.host.set_pressure(9.0)
+
+        def trigger_lines():
+            return [e for e in state.read_log(10 ** 6, now=self.clock.t) if e.get("kind") == "trigger"]
+
+        for _ in range(10):
+            self.guard.on_trigger("mild")
+            self.clock.t += 2
+        self.assertEqual(len(trigger_lines()), 1)
+        self.assertEqual(self.host.verb_calls("freeze"), [["kde-baloo.service"]])
+        self.assertEqual(len(self.host.verb_calls("show")), 1)  # baloo already paused: systemd not asked again
+        self.host.set_pressure(30.0)
+        self.guard.on_trigger("high")
+        self.assertEqual(len(trigger_lines()), 2)  # the level changed
+        self.clock.t += 30
+        self.host.set_pressure(9.0)
+        self.guard.on_trigger("mild")
+        self.assertEqual([e["level"] for e in trigger_lines()], ["mild", "high", "mild"])
+        settle()
+
+    def test_cpu_samples_saved_at_most_every_30_s(self):
+        cpu = os.path.join(self.host.state, "novrin-memory-guard", "cpu.json")
+        units.background(units.walk(), now=self.clock.t)
+        first = os.stat(cpu).st_mtime_ns
+        os.utime(cpu, ns=(first - 10 ** 9, first - 10 ** 9))
+        units.background(units.walk(), now=self.clock.t + 29)
+        self.assertEqual(os.stat(cpu).st_mtime_ns, first - 10 ** 9)
+        units.background(units.walk(), now=self.clock.t + 30)
+        self.assertNotEqual(os.stat(cpu).st_mtime_ns, first - 10 ** 9)
 
 
 class Notify(GuardCase):

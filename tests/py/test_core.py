@@ -125,6 +125,21 @@ class Daemon(HostCase):
         frozen = [c[0] for c in self.host.verb_calls("freeze")]
         self.assertEqual(frozen, ["kde-baloo.service"])
 
+    def test_error_in_run_still_thaws_guard_pauses(self):
+        self.host.real_pc()
+        baloo = f"{MANAGER}/background.slice/kde-baloo.service"
+        clock = Clock()
+
+        def boom():
+            raise RuntimeError("boom")
+
+        src = FakeSource(clock, [lambda: self.host.set_pressure(9.0), "mild", boom])
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            daemon.main(source=src, clock=clock, mono=clock)
+        self.assertEqual([c[0] for c in self.host.verb_calls("freeze")], ["kde-baloo.service"])
+        self.assertFalse(self.host.frozen(baloo))
+        self.assertEqual(state.load_paused(), {})
+
     def test_script_starts_and_stops(self):
         self.host.real_pc()
         self.host.set_memory(total=15.3, available=1.2)

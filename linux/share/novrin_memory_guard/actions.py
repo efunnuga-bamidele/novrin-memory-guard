@@ -63,3 +63,24 @@ def resume(which=lambda unit, entry: True, why=""):
     if done:
         state.action("resume", f"Resumed {phrases(done)}{why}.", units=done)
     return done
+
+
+GUARD_CAP = 30 * 60
+USER_CAP = 2 * 3600
+
+
+def thaw_expired(now=None, guard=True):
+    """Thaws pauses past their cap: the guard's after 30 minutes (when `guard`), the user's after
+    2 hours. Returns (guard units, user units) thawed. Run by the watchdog and by `status`/`pause`,
+    so an expired pause is thawed even when the watchdog is not running."""
+    now = time.time() if now is None else now
+
+    def over(cap, by):
+        def pick(unit, entry):
+            since = state.parse_time(entry.get("since"))
+            return entry.get("by") == by and since is not None and now - since >= cap
+        return pick
+
+    by_guard = resume(over(GUARD_CAP, "guard"), " after 30 minutes paused") if guard else []
+    by_user = resume(over(USER_CAP, "user"), " after 2 hours paused")
+    return by_guard, by_user

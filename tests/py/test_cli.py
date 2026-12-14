@@ -116,6 +116,23 @@ class PauseResume(HostCase):
         self.assertFalse(self.host.frozen(BALOO) or self.host.frozen(SCAN))
         self.assertEqual(state.load_paused(), {})
 
+    def test_status_thaws_expired_user_pause_without_the_watchdog(self):
+        self.host.real_pc()
+        self.host.set_systemctl(active={})  # the watchdog is not running
+        self.host.add_unit(BALOO, 0.3, frozen=True, loaded="active")
+        self.host.add_unit(SCAN, 0.3, frozen=True, loaded="active")
+        state.save_paused({"kde-baloo.service": {"by": "user", "since": state.now_iso(time.time() - 2 * 3600 - 5)},
+                           "novrin-shield-scan.service": {"by": "user", "since": state.now_iso(time.time() - 60)}})
+        code, out = run("status")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.host.verb_calls("thaw"), [["kde-baloo.service"]])
+        self.assertFalse(self.host.frozen(BALOO))
+        self.assertEqual(list(state.load_paused()), ["novrin-shield-scan.service"])
+        jobs = {j["unit"]: j["state"] for j in out[0]["background"]}
+        self.assertEqual(jobs["kde-baloo.service"], "running")
+        self.assertIn("Resumed file indexing after 2 hours paused.",
+                      [e.get("what") for e in state.read_log(1)])
+
 
 class BackgroundStates(HostCase):
     def test_running_idle_paused_inactive(self):
