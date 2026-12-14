@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# A stand-in for novrin-memory-guard (docs/cli.md) for the window's tests: fixed, contract-shaped
+# JSON for status, check [--pace MS], close ID, pause, resume and log [--days N].
+set -euo pipefail
+cmd="${1:-}"
+[[ $# -gt 0 ]] && shift
+case "${cmd}" in
+status)
+    cat <<'JSON'
+{"version": "1.0.0", "time": "2026-12-14T19:20:00+00:00", "level": "ok",
+ "memory": {"total": 16000000000, "available": 3600000000, "used": 12400000000},
+ "swap": {"total": 8589934592, "used": 1288490188, "zram": {"original": 3900000000, "compressed": 1500000000}},
+ "pressure": {"some": {"avg10": 4.1, "avg60": 2.0, "avg300": 0.9}, "full": {"avg10": 1.2, "avg60": 0.5, "avg300": 0.2}},
+ "groups": [
+  {"id": "com.google.Chrome", "name": "Google Chrome", "kind": "app", "bytes": 4100000000, "units": ["app-com.google.Chrome-4756.scope"], "closable": true},
+  {"id": "claude", "name": "Claude", "kind": "app", "bytes": 3000000000, "units": ["app-claude-11.scope"], "closable": true},
+  {"id": "libpod-1a2b3c4d5e6f", "name": "android-dev (container)", "kind": "container", "bytes": 1500000000, "units": ["libpod-1a2b3c4d5e6f.scope"], "closable": false}
+ ],
+ "groupCount": 38,
+ "background": [{"unit": "kde-baloo.service", "name": "File indexing", "state": "running", "pausedBy": null, "pausedSince": null}],
+ "oomd": {"active": true, "pressureLimit": 50.0, "pressureDurationSec": 10, "swapLimit": 90.0},
+ "guard": {"running": true, "since": "2026-12-14T08:00:00+00:00"},
+ "history": {"days": 7, "warnings": 1, "pauses": 2, "slowdowns": 1, "oomdKills": 0}}
+JSON
+    ;;
+check)
+    pace=0
+    if [[ "${1:-}" == "--pace" ]]; then pace="${2:-0}"; fi
+    wait_step() { if [[ "${pace}" != 0 ]]; then sleep "$(awk -v ms="${pace}" 'BEGIN { print ms / 1000 }')"; fi; }
+    echo '{"event": "start", "tiles": ["memory", "apps", "background", "swap", "safety", "history"]}'
+    while IFS= read -r line; do
+        [[ "${line}" == *'"step"'* ]] && wait_step
+        printf '%s\n' "${line}"
+    done <<'LINES'
+{"event": "step", "tile": "memory", "label": "In use", "value": "11.2 of 15.0 GB"}
+{"event": "step", "tile": "memory", "label": "Pressure, last 10 s", "value": "4%"}
+{"event": "step", "tile": "memory", "label": "Pressure, last 5 min", "value": "1%"}
+{"event": "step", "tile": "memory", "label": "Free for new apps", "value": "3.4 GB"}
+{"event": "tile", "tile": "memory", "result": "3.4 GB free", "sub": "Pressure is low", "tone": "ok", "chip": "Healthy"}
+{"event": "step", "tile": "apps", "label": "Google Chrome", "value": "4.1 GB"}
+{"event": "step", "tile": "apps", "label": "Claude", "value": "3.0 GB"}
+{"event": "step", "tile": "apps", "label": "android-dev (container)", "value": "1.5 GB"}
+{"event": "tile", "tile": "apps", "result": "Google, 4.1 GB", "sub": "Biggest of 38 apps", "tone": "ok", "chip": "Normal"}
+{"event": "step", "tile": "background", "label": "File indexing", "value": "running"}
+{"event": "step", "tile": "background", "label": "Can pause if needed", "value": "1"}
+{"event": "tile", "tile": "background", "result": "Ready to pause", "sub": "1 job can wait if memory gets short", "tone": "ok", "chip": "Nothing paused"}
+{"event": "step", "tile": "swap", "label": "Compressed swap size", "value": "8.6 GB"}
+{"event": "step", "tile": "swap", "label": "In use", "value": "1.3 GB"}
+{"event": "step", "tile": "swap", "label": "Compression", "value": "2.6 to 1"}
+{"event": "step", "tile": "swap", "label": "Last-resort limit", "value": "90%"}
+{"event": "tile", "tile": "swap", "result": "15% used", "sub": "1.3 of 8.6 GB", "tone": "ok", "chip": "Fine"}
+{"event": "step", "tile": "safety", "label": "Memory Guard watching", "value": "on"}
+{"event": "step", "tile": "safety", "label": "Early-warning triggers", "value": "armed"}
+{"event": "step", "tile": "safety", "label": "systemd-oomd, the last resort", "value": "on"}
+{"event": "step", "tile": "safety", "label": "oomd steps in at", "value": "50% for 10 s"}
+{"event": "tile", "tile": "safety", "result": "All on", "sub": "Guard first, oomd last", "tone": "ok", "chip": "On"}
+{"event": "step", "tile": "history", "label": "Slowdowns, last 7 days", "value": "1"}
+{"event": "step", "tile": "history", "label": "Pauses", "value": "2"}
+{"event": "step", "tile": "history", "label": "Warnings", "value": "1"}
+{"event": "step", "tile": "history", "label": "Apps closed by oomd", "value": "0"}
+{"event": "tile", "tile": "history", "result": "1 slowdown", "sub": "in the last 7 days", "tone": "attention", "chip": "1 warning"}
+{"event": "done", "tone": "attention", "headline": "Memory is tight. Closing one app would help."}
+LINES
+    ;;
+close)
+    if [[ "${1:-}" == "com.google.Chrome" || "${1:-}" == "claude" ]]; then
+        echo '{"ok": true, "closed": "Google Chrome", "freed": 4100000000}'
+    else
+        echo '{"ok": false, "error": "That app cannot be closed from Memory Guard."}'; exit 1
+    fi
+    ;;
+pause) echo '{"ok": true, "paused": ["kde-baloo.service"]}' ;;
+resume) echo '{"ok": true, "resumed": ["kde-baloo.service"]}' ;;
+log)
+    cat <<'JSON'
+{"entries": [
+ {"time": "2026-12-14T18:05:00+00:00", "kind": "action", "what": "Resumed file indexing. Memory pressure 2%."},
+ {"time": "2026-12-14T18:02:00+00:00", "kind": "action", "what": "Paused file indexing. Memory pressure 12%."},
+ {"time": "2026-12-14T18:01:00+00:00", "kind": "snapshot", "level": "mild"},
+ {"time": "2026-12-14T16:40:00+00:00", "kind": "trigger", "level": "high"}
+]}
+JSON
+    ;;
+*) echo '{"ok": false, "error": "Usage: novrin-memory-guard status|check|close|pause|resume|log"}'; exit 2 ;;
+esac

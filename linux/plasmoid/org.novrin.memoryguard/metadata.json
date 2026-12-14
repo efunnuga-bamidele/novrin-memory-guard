@@ -1,0 +1,21 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Novrin project"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "Memory Guard: watches memory, pauses background work before the desktop stalls, names the biggest apps and keeps a log",
+        "Icon": "org.novrin.memoryguard",
+        "Id": "org.novrin.memoryguard",
+        "License": "MIT",
+        "Name": "Memory Guard",
+        "Version": "1.0.0",
+        "EnabledByDefault": true
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-NotificationArea": "true",
+    "X-Plasma-NotificationAreaCategory": "SystemServices"
+}
