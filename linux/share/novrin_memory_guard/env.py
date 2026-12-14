@@ -4,6 +4,7 @@ import os
 import subprocess
 
 GUARD_UNIT = "novrin-memory-guard.service"
+FLATPAK_SYSTEM = "/var/lib/flatpak/exports/share"
 
 
 def proc():
@@ -36,9 +37,14 @@ def state_dir():
 
 
 def data_dirs():
+    """$XDG_DATA_HOME, every $XDG_DATA_DIRS entry, then the Flatpak exports when those lack them."""
     home = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
     rest = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
-    return [home] + [d for d in rest.split(":") if d]
+    dirs = [home] + [d for d in rest.split(":") if d]
+    for d in (os.path.join(home, "flatpak", "exports", "share"), FLATPAK_SYSTEM):
+        if os.path.normpath(d) not in {os.path.normpath(x) for x in dirs}:
+            dirs.append(d)
+    return dirs
 
 
 def run(argv, timeout=10):

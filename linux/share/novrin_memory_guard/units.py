@@ -97,7 +97,8 @@ def _desktop_name(path):
 
 
 def desktop_entry(app_id):
-    """(desktop id, Name=) for an app id: exact file first, then a case-insensitive '…<.id>' match."""
+    """(desktop id, Name=) for an app id: exact file first, then a case-insensitive '…<.id>' match,
+    then '<anything>-<id>.desktop' (a distrobox export such as aevora-claude-com.anthropic.Claude)."""
     dirs = [os.path.join(d, "applications") for d in env.data_dirs()]
     for d in dirs:
         p = os.path.join(d, f"{app_id}.desktop")
@@ -117,6 +118,16 @@ def desktop_entry(app_id):
                 name = _desktop_name(os.path.join(d, f))
                 if name:
                     return stem, name
+    for d in dirs:
+        try:
+            files = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for f in files:
+            if f.lower().endswith("-" + want + ".desktop"):
+                name = _desktop_name(os.path.join(d, f))
+                if name:
+                    return app_id, name
     return None
 
 

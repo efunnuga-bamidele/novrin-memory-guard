@@ -133,7 +133,7 @@ class FakeHost:
         self.bin = self.p("bin")
         self.state = self.p("state")
         for d in (self.proc + "/pressure", self.sys, self.cg, self.ctl, self.bin, self.state,
-                  self.p("data/applications"), self.p("data2/applications")):
+                  self.p("data/applications"), self.p("data2/applications"), self.p("flatpak/applications")):
             os.makedirs(d, exist_ok=True)
         for name, body in (("systemctl", _SYSTEMCTL), ("oomctl", _OOMCTL), ("notify-send", _NOTIFY),
                            ("podman", _PODMAN), ("journalctl", _JOURNALCTL),
@@ -196,8 +196,8 @@ class FakeHost:
     def set_oomctl(self, text, rc=0):
         self.write("ctl/oomctl.json", json.dumps({"rc": rc, "text": text}))
 
-    def desktop(self, app_id, name, where="data2"):
-        self.write(f"{where}/applications/{app_id}.desktop",
+    def desktop(self, app_id, name, where="data2", file=None):
+        self.write(f"{where}/applications/{file or app_id}.desktop",
                    f"[Desktop Entry]\nType=Application\nName={name}\nExec=x\n[Desktop Action new]\nName=Other\n")
 
     def add_unit(self, rel, gib=0.0, usage=0, frozen=False, loaded=None):
@@ -257,8 +257,8 @@ class FakeHost:
         self.add_unit("session-3.scope", 0.02)
         self.install("novrin-shield-scan.service")
         self.install("novrin-shield-realtime.service")
-        self.desktop("com.google.Chrome", "Google Chrome")
-        self.desktop("com.anthropic.Claude", "Claude", where="data")
+        self.desktop("com.google.Chrome", "Google Chrome", where="flatpak")
+        self.desktop("com.anthropic.Claude", "Claude", where="data", file="aevora-claude-com.anthropic.Claude")
         self.desktop("org.kde.dolphin", "Dolphin")
         self.write("ctl/podman.json", json.dumps({CONTAINER_HASH: "android-build"}))
         self.set_systemctl(active={"novrin-memory-guard.service": "active", "systemd-oomd": "active"})
@@ -271,5 +271,10 @@ class HostCase(unittest.TestCase):
         self.host = FakeHost()
         self.addCleanup(self.host.cleanup)
         patcher = mock.patch.dict(os.environ, self.host.env())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # The system Flatpak exports stand in for /var/lib/flatpak/exports/share.
+        from novrin_memory_guard import env
+        patcher = mock.patch.object(env, "FLATPAK_SYSTEM", self.host.p("flatpak"))
         patcher.start()
         self.addCleanup(patcher.stop)
