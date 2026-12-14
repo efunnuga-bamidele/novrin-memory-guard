@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Memory Guard
+GenericName=Memory watchdog
+Comment=Watches memory, pauses background work before the desktop stalls and names the biggest apps
+Icon=org.novrin.memoryguard
+Exec=plasmawindowed org.novrin.memoryguard
+Categories=System;Monitor;
+Keywords=memory;ram;swap;pressure;apps;slow;freeze;
+StartupNotify=true
