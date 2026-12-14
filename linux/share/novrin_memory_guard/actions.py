@@ -27,7 +27,9 @@ def close(group_id, via=None):
 
 def pause(by="user", reason="", skip=(), now=None):
     """Freezes every pausable job that is running or idle. Returns (frozen, failed) unit lists,
-    or None when systemd could not be asked."""
+    or None when systemd could not be asked. Each unit is recorded in paused.json before it is
+    frozen (and the record dropped if the freeze fails), under the lock, so a crash can never
+    leave a unit frozen with no record and a concurrent resume cannot slip in between."""
     now = time.time() if now is None else now
     all_units = units.walk()
     jobs = units.background(all_units, now=now)
@@ -38,28 +40,50 @@ def pause(by="user", reason="", skip=(), now=None):
         if job["state"] not in ("running", "idle") or job["unit"] in skip:
             continue
         u = units.find(all_units, job["unit"])
-        if u is not None and units.freeze(u):
-            frozen.append(u.name)
-        else:
+        if u is None:
             failed.append(job["unit"])
+            continue
+        try:
+            with state.locked():
+                paused = state.load_paused()
+                paused[u.name] = {"by": by, "since": state.now_iso(now)}
+                state.save_paused(paused)
+                if units.freeze(u):
+                    frozen.append(u.name)
+                else:
+                    paused.pop(u.name, None)
+                    state.save_paused(paused)
+                    failed.append(u.name)
+        except OSError:
+            failed.append(u.name)
     if frozen:
-        with state.locked():
-            paused = state.load_paused()
-            for name in frozen:
-                paused[name] = {"by": by, "since": state.now_iso(now)}
-            state.save_paused(paused)
         state.action("pause", f"Paused {phrases(frozen)}.{reason}", by=by, units=frozen)
     return frozen, failed
 
 
-def resume(which=lambda unit, entry: True, why=""):
-    """Thaws the paused.json entries `which` selects. Returns the thawed unit names."""
+def resume(which=lambda unit, entry: True, why="", orphans=False):
+    """Thaws the paused.json entries `which` selects; with `orphans`, also any pausable job that is
+    frozen but has no entry at all (left by a crash). Entries for units Memory Guard does not pause
+    are dropped unthawed. Returns the thawed unit names."""
     with state.locked():
         paused = state.load_paused()
+        ignored = sorted(u for u in paused if u not in units.PAUSABLE)
+        for u in ignored:
+            paused.pop(u)
         done = [u for u, e in sorted(paused.items()) if which(u, e) and units.thaw(u)]
+        left = []
+        if orphans:
+            all_units = units.walk()
+            left = [name for name in sorted(units.PAUSABLE) if name not in paused
+                    and units.is_frozen(units.find(all_units, name)) and units.thaw(name)]
         for u in done:
             paused.pop(u, None)
         state.save_paused(paused)
+    if ignored:
+        state.action("resume", f"Ignored {fmt.join(ignored)} in the paused list: Memory Guard only "
+                               "pauses its own background jobs.", units=[], ignored=ignored)
     if done:
         state.action("resume", f"Resumed {phrases(done)}{why}.", units=done)
-    return done
+    if left:
+        state.action("resume", f"Resumed {phrases(left)}, left paused with no record.", units=left)
+    return done + left

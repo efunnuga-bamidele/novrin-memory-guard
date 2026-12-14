@@ -73,7 +73,7 @@ def main(argv):
             return 1
         _print({"ok": True, "paused": frozen})
     elif cmd == "resume":
-        _print({"ok": True, "resumed": actions.resume()})
+        _print({"ok": True, "resumed": actions.resume(orphans=True)})
     elif cmd == "log":
         _print({"entries": state.read_log(days)})
     return 0

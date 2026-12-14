@@ -117,6 +117,66 @@ class PauseResume(HostCase):
         self.assertEqual(state.load_paused(), {})
 
 
+class Crash(Exception):
+    """Stands in for the process dying (SIGKILL) at that point."""
+
+
+class NoFrozenWithoutRecord(HostCase):
+    CHROME = "app-com.google.Chrome-4756.scope"
+
+    def setUp(self):
+        super().setUp()
+        self.host.real_pc()
+
+    def actions(self):
+        return [e for e in state.read_log(1) if e.get("kind") == "action"]
+
+    def test_crash_right_after_freeze_is_recorded_and_resume_thaws_it(self):
+        real = units.freeze
+
+        def freeze_then_die(u):
+            real(u)
+            raise Crash
+
+        with mock.patch.object(units, "freeze", freeze_then_die), self.assertRaises(Crash):
+            run("pause")
+        self.assertTrue(self.host.frozen(BALOO))
+        self.assertEqual(state.load_paused()["kde-baloo.service"]["by"], "user")
+        self.assertEqual(run("resume"), (0, [{"ok": True, "resumed": ["kde-baloo.service"]}]))
+        self.assertFalse(self.host.frozen(BALOO))
+        self.assertEqual(state.load_paused(), {})
+
+    def test_unwritable_record_means_no_freeze(self):
+        with mock.patch.object(state, "save_paused", side_effect=OSError(30, "Read-only file system")):
+            code, out = run("pause")
+        self.assertEqual((code, out[0]["ok"], out[0]["paused"]), (1, False, []))
+        self.assertEqual(self.host.verb_calls("freeze"), [])
+        self.assertFalse(self.host.frozen(BALOO))
+
+    def test_failed_freeze_drops_its_record(self):
+        self.host.set_systemctl(fail=["kde-baloo.service"])
+        self.assertEqual(run("pause")[0], 1)
+        self.assertEqual(state.load_paused(), {})
+
+    def test_resume_thaws_orphan_frozen_pausable_job(self):
+        self.host.add_unit(BALOO, 0.3, frozen=True, loaded="active")
+        self.assertEqual(run("resume"), (0, [{"ok": True, "resumed": ["kde-baloo.service"]}]))
+        self.assertEqual(self.host.verb_calls("thaw"), [["kde-baloo.service"]])
+        self.assertFalse(self.host.frozen(BALOO))
+        self.assertEqual([(e["action"], e["what"]) for e in self.actions()],
+                         [("resume", "Resumed file indexing, left paused with no record.")])
+
+    def test_resume_ignores_units_memory_guard_does_not_pause(self):
+        chrome = f"{MANAGER}/app.slice/{self.CHROME}"
+        self.host.add_unit(chrome, 3.0, frozen=True)
+        state.save_paused({self.CHROME: {"by": "user", "since": state.now_iso()}})
+        self.assertEqual(run("resume"), (0, [{"ok": True, "resumed": []}]))
+        self.assertEqual(self.host.verb_calls("thaw"), [])
+        self.assertTrue(self.host.frozen(chrome))
+        self.assertEqual(state.load_paused(), {})
+        self.assertEqual([e.get("ignored") for e in self.actions()], [[self.CHROME]])
+
+
 class BackgroundStates(HostCase):
     def test_running_idle_paused_inactive(self):
         self.host.add_unit(BALOO, 0.3, usage=1_000_000, loaded="active")

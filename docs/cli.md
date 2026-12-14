@@ -178,11 +178,13 @@ notification button adds "from the notification").
 ## `pause` / `resume`
 
 `pause` freezes every pausable unit that is running or idle (`systemctl --user freeze`),
-recording `by: "user"`. It refuses to freeze anything else: the guard itself, anything in
-`session.slice`, containers, and any app in `app.slice`. `resume` thaws everything in
-`paused.json` (guard's and user's). Prints `{"ok": true, "paused": [...]}` /
-`{"ok": true, "resumed": [...]}` (unit names). `pause` exits 1 with `ok: false` when systemd
-could not be asked ("Could not ask systemd about the background jobs.") or a freeze failed
+recording `by: "user"` in `paused.json` before each freeze (the record is dropped if the freeze
+fails). It refuses to freeze anything else: the guard itself, anything in `session.slice`,
+containers, and any app in `app.slice`. `resume` thaws everything in `paused.json` (guard's and
+user's), and any pausable unit that is frozen with no entry there (left by a crash); entries
+naming any other unit are dropped without a thaw and logged as ignored. Prints
+`{"ok": true, "paused": [...]}` / `{"ok": true, "resumed": [...]}` (unit names). `pause` exits 1
+with `ok: false` when systemd could not be asked ("Could not ask systemd about the background jobs.") or a freeze failed
 ("Could not pause file indexing."; `paused` still lists what was frozen). Logged.
 
 ## `log [--days N]`
@@ -192,8 +194,9 @@ at most 500. Each entry has `time` and `kind`: `snapshot` or `trigger` (memory, 
 top 5 groups as id, name and bytes, level; triggers also say which: `trigger` is `mild` or
 `high`) or `action`. Actions carry `action` (`pause`, `resume`, `close`, `notify` or `start`),
 `what` (a plain sentence: "Paused file indexing and the Shield scan. Memory pressure 12%."),
-and by kind of action: `units` and `by` (pause: `by` is `guard` or `user`), `units` (resume),
-`group`, `units` and `freed` (close).
+and by kind of action: `units` and `by` (pause: `by` is `guard` or `user`), `units` (resume; an
+empty `units` and `ignored` when `paused.json` named a unit Memory Guard does not pause), `group`,
+`units` and `freed` (close).
 
 ## The watchdog (`novrin-memory-guard-daemon`)
 
@@ -218,9 +221,9 @@ and by kind of action: `units` and `by` (pause: `by` is `guard` or `user`), `uni
 - Thaw what the guard froze when memory has been calm for 60 s: on a snapshot, some avg10 under
   2% and level `ok`, for a full minute (any trigger starts the wait again). Thaw anything the
   guard froze 30 min ago regardless (user pauses: 2 h), logging why. On start, thaw only what an
-  earlier run of the guard left in `paused.json` (not the user's pauses). On SIGTERM/exit, thaw
-  what the guard froze (the unit's `ExecStopPost` runs `novrin-memory-guard resume` as a backstop,
-  and that thaws everything in `paused.json`).
+  earlier run of the guard left in `paused.json` (not the user's pauses) and any pausable unit
+  frozen with no entry there. On SIGTERM/exit, thaw what the guard froze (the unit's
+  `ExecStopPost` runs `novrin-memory-guard resume` as a backstop, and that thaws everything in `paused.json` and any frozen pausable unit with no entry).
 - Never kills, never stops a unit on its own, never changes oomd settings.
 - Log: a snapshot line every 60 s and on each trigger (memory, swap, pressure, top 5 groups,
   level), action lines for every freeze/thaw/notify/close. Trigger and action lines are
