@@ -181,5 +181,13 @@ def check_events(st):
         tones.append(done["tone"])
         yield done
     yield {"event": "done", "tone": "ok" if all(t == "ok" for t in tones) else "attention",
-           "headline": HEADLINES[st["level"]]}
+           "headline": headline(st["level"], sum(1 for t in tones if t != "ok"))}
+
+
+def headline(level, looks):
+    """The level's headline; when memory is fine but `looks` tiles are attention or unknown, say so."""
+    if level == "ok" and looks:
+        need = "One thing needs a look." if looks == 1 else f"{looks} things need a look."
+        return f"Memory is in good shape. {need}"
+    return HEADLINES[level]
 

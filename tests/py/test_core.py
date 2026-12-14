@@ -8,7 +8,7 @@ import sys
 
 from fakehost import MANAGER, REPO, UID, HostCase
 
-from novrin_memory_guard import actions, daemon, readers, report, units
+from novrin_memory_guard import actions, daemon, readers, report, state, units
 
 
 class Readers(HostCase):
@@ -79,6 +79,7 @@ class Close(HostCase):
 class Check(HostCase):
     def test_check_runs(self):
         self.host.real_pc()
+        state.save_daemon({"heartbeat": state.now_iso(), "triggers": "armed"})
         events = list(report.check_events(report.status()))
         self.assertEqual(events[0]["tiles"][4], "safety")
         self.assertEqual(events[-1]["headline"], "Memory is in good shape. Nothing needs you.")

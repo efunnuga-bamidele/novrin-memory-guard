@@ -89,20 +89,29 @@ def _percent(text):
 
 
 def parse_oomctl(text, uid):
-    """Swap Used Limit, and the pressure limit and duration oomd uses for the user's manager."""
+    """Swap Used Limit, and the pressure limit and duration oomd uses for the user's manager
+    (oomd's Default Memory Pressure Limit / Duration when that cgroup is not listed)."""
     target = f"/user.slice/user-{uid}.slice/user@{uid}.service"
     out = {"pressureLimit": None, "pressureDurationSec": None, "swapLimit": None}
-    path = None
+    default = {"pressureLimit": None, "pressureDurationSec": None}
+    path, seen = None, False
     for line in (text or "").splitlines():
         s = line.strip()
         if s.startswith("Path:"):
             path = s.split(":", 1)[1].strip()
-        elif s.startswith("Swap Used Limit:") and path is None:
+            seen = seen or path == target
+        elif path is None and s.startswith("Swap Used Limit:"):
             out["swapLimit"] = _percent(s)
+        elif path is None and s.startswith("Default Memory Pressure Limit:"):
+            default["pressureLimit"] = _percent(s)
+        elif path is None and s.startswith("Default Memory Pressure Duration:"):
+            default["pressureDurationSec"] = parse_timespan(s.split(":", 1)[1])
         elif path == target and s.startswith("Memory Pressure Limit:"):
             out["pressureLimit"] = _percent(s)
         elif path == target and s.startswith("Memory Pressure Duration:"):
             out["pressureDurationSec"] = parse_timespan(s.split(":", 1)[1])
+    if not seen:
+        out.update(default)
     return out
 
 
