@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      # The commands are Python; shellcheck covers the shell scripts (tests, fixtures, scripts).
+      - name: shellcheck
+        run: |
+          mapfile -t files < <(grep -rlE '^#!.*\b(ba)?sh\b' tests scripts | sort)
+          shellcheck "${files[@]}"
+      - name: Python compiles (3.12, the oldest the code supports here)
+        run: python3 -m py_compile linux/bin/novrin-memory-guard linux/libexec/novrin-memory-guard-daemon linux/share/novrin_memory_guard/*.py
+      - name: Tests (each must end "N passed, 0 failed" with N > 0)
+        run: |
+          fail=0
+          for t in tests/*.sh; do
+            echo "== ${t}"
+            rc=0
+            out="$(bash "${t}")" || rc=$?
+            printf '%s\n' "${out}"
+            last="$(printf '%s\n' "${out}" | tail -n 1)"
+            if [[ "${rc}" -ne 0 || ! "${last}" =~ ^[1-9][0-9]*\ passed,\ 0\ failed$ ]]; then
+              echo "::error::${t} exited ${rc} and ended: ${last}"
+              fail=1
+            fi
+          done
+          exit "${fail}"
+
+  rpm:
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      # git first, so checkout makes a real clone that git archive can read.
+      - name: Install build tools
+        run: dnf -y install rpm-build rpmlint systemd-rpm-macros git
+      - uses: actions/checkout@v4
+      - name: Mark the workspace safe for git
+        run: git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+      - name: Build
+        run: |
+          rpm="$(scripts/build-rpm.sh)"
+          echo "RPM=${rpm}" >> "${GITHUB_ENV}"
+      - name: Lint, file list, install, preset
+        run: scripts/check-rpm.sh "${RPM}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: novrin-memory-guard-rpm
+          path: dist/*.noarch.rpm
+          if-no-files-found: error
