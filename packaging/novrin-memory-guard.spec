@@ -27,15 +27,15 @@ Recommends:     podman
 Recommends:     systemd-oomd-defaults
 
 %description
-A memory watchdog for Novrin. A user service waits on the kernel's memory
-pressure triggers and, before the desktop stalls, pauses background work
+A memory watchdog for Novrin. A user service waits on the memory pressure
+triggers of the kernel and, before the desktop stalls, pauses background work
 (file indexing and Novrin Shield's checks) and resumes it when memory clears.
 When pressure keeps rising it shows a notification naming the apps that use
 the most memory, with a button to close one. Every minute it writes a memory
 snapshot to a log under ~/.local/state, so a slowdown can be explained later.
-It never closes an app on its own: systemd-oomd stays the last resort. The
-novrin-memory-guard command prints JSON, and a Plasma widget shows it all in
-the tray and in a window.
+It never closes an app on its own: the system's out-of-memory killer stays
+the last resort. The novrin-memory-guard command prints JSON, and a Plasma
+widget shows it all in the tray and in a window.
 
 %prep
 %setup -q
