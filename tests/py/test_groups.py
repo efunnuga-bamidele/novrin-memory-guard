@@ -74,3 +74,26 @@ class Merging(HostCase):
         self.assertEqual(listed & {"plasma-plasmashell.service", "init.scope", "novrin-memory-guard.service"}, set())
         self.assertIn("session-3.scope", listed)
 
+
+class Closable(HostCase):
+    PLAIN = ("flatpak-session-helper.service", "drivesync-agent.service", "drkonqi-coredump-launcher@1.service",
+             "xdg-desktop-portal-kde.service", "dbus-:1.2-org.kde.kwalletd6@0.service")
+
+    def test_only_launched_apps_are_closable(self):
+        """F2: plain services in app.slice are listed but not closable; launched apps are."""
+        self.host.real_pc()
+        for name in self.PLAIN[2:]:
+            self.host.add_unit(f"{MANAGER}/app.slice/{name}", 0.01)
+        g = by_id()
+        for name in self.PLAIN:
+            self.assertIn(name, g)
+            self.assertFalse(g[name]["closable"], name)
+        for app in ("com.google.Chrome", "com.anthropic.Claude", "aevora-chat", "org.kde.dolphin"):
+            self.assertTrue(g[app]["closable"], app)
+
+    def test_close_refuses_session_helper(self):
+        self.host.real_pc()
+        code, out = actions.close("flatpak-session-helper.service")
+        self.assertEqual((code, out["ok"]), (1, False))
+        self.assertIn("cannot be closed", out["error"])
+        self.assertEqual(self.host.verb_calls("stop"), [])

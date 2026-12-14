@@ -16,7 +16,7 @@ PAUSABLE = {
 
 CONTAINER_RE = re.compile(r"^libpod-([0-9a-f]{12,})\.scope$")
 APP_SCOPE_RE = re.compile(r"^app-(.+)-[^-]+\.scope$")
-APP_SERVICE_RE = re.compile(r"^app-(.+?)(?:@.*)?\.service$")
+APP_SERVICE_RE = re.compile(r"^app-(.+?)@.*\.service$")
 
 
 @dataclass
@@ -145,7 +145,9 @@ def listed(u):
 
 
 def classify(u, cache):
-    """(id, name, kind, closable) for one unit. `cache` keeps looked-up names between calls."""
+    """(id, name, kind, closable) for one unit. `cache` keeps looked-up names between calls.
+    Only launched apps (app-<id>-<n>.scope, app-<id>@<x>.service in app.slice) are closable: plain
+    services there (flatpak-session-helper, portals, dbus-*) keep the session working."""
     m = CONTAINER_RE.match(u.name)
     if m:
         key = ("container", m.group(1))
@@ -168,7 +170,7 @@ def classify(u, cache):
         name = PAUSABLE[u.name][0]
     else:
         name = unescape(u.name.rsplit(".", 1)[0])
-    return u.name, name, "service", in_app
+    return u.name, name, "service", False
 
 
 def groups(units, cache=None):
