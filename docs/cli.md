@@ -160,10 +160,9 @@ whole numbers; a value that could not be read is "unknown"):
   "1 warning" / "N warnings".
 - done: `tone` is `ok` when every tile is ok, else `attention`. Headline, by memory level:
   - level ok, every tile ok: "Memory is in good shape. Nothing needs you."
-  - level ok, some tiles need attention: "Memory is in good shape. One thing needs a look." for
+  - level ok, some tiles are attention or unknown: "Memory is in good shape. One thing needs a look." for
     one tile, "N things need a look." for N tiles ("Memory is in good shape. 3 things need a
-    look."). A tile with tone unknown does not count. (Being implemented alongside this
-    rewrite; the first cut of the code still prints the first line whenever the level is ok.)
+    look."). Tiles with tone attention or unknown both count.
   - mild: "Memory is tight. Closing one app would help."
   - high: "Memory is nearly full. Close an app now."
 
