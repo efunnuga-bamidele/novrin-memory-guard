@@ -46,15 +46,15 @@ class Usage(HostCase):
 class Pace(HostCase):
     def test_pace_sleeps_between_steps(self):
         self.host.real_pc()
-        with mock.patch.object(cli.time, "sleep") as sleep:
+        with mock.patch.object(cli, "time") as clock:  # cli's own time module only, not subprocess's
             code, events = run("check", "--pace", "350")
         steps = sum(1 for e in events if e["event"] == "step")
         self.assertEqual(code, 0)
         self.assertGreater(steps, 10)
-        self.assertEqual(sleep.call_args_list, [mock.call(0.35)] * steps)
-        with mock.patch.object(cli.time, "sleep") as sleep:
+        self.assertEqual(clock.sleep.call_args_list, [mock.call(0.35)] * steps)
+        with mock.patch.object(cli, "time") as clock:
             run("check")
-        sleep.assert_not_called()
+        clock.sleep.assert_not_called()
 
 
 class Log(HostCase):
