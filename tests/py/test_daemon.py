@@ -57,6 +57,17 @@ class Leftovers(GuardCase):
         self.assertIn("Resumed file indexing, left paused by an earlier run.", self.whats())
 
 
+    def test_start_thaws_orphan_frozen_job_keeps_recorded_user_pause(self):
+        self.host.add_unit(BALOO, 0.3, frozen=True, loaded="active")  # frozen, no paused.json entry
+        self.paused(SCAN, "user", 60)
+        self.guard.start()
+        self.assertEqual(self.host.verb_calls("thaw"), [["kde-baloo.service"]])
+        self.assertFalse(self.host.frozen(BALOO))
+        self.assertTrue(self.host.frozen(SCAN))
+        self.assertEqual(list(state.load_paused()), ["novrin-shield-scan.service"])
+        self.assertIn("Resumed file indexing, left paused with no record.", self.whats())
+
+
 class Caps(GuardCase):
     def test_guard_cap_thaws_and_starts_cooldown(self):
         self.host.set_pressure(9.0)

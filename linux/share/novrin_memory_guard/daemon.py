@@ -199,7 +199,7 @@ class Guard:
         self.heartbeat()
 
     def start(self):
-        actions.resume(lambda u, e: e.get("by") == "guard", ", left paused by an earlier run")
+        actions.resume(lambda u, e: e.get("by") == "guard", ", left paused by an earlier run", orphans=True)
         self.heartbeat()
 
     def stop(self):
