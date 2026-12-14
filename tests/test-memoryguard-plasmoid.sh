@@ -226,6 +226,9 @@ sys.exit(0 if ok else 1)
 PY
 result "emblems: memory, apps, background, swap, safety, history and the hero as SVG" $?
 
+! grep -qiE 'clipPath|clip-path|mask|filter' "${PLASMOID}"/contents/images/*
+result "emblems: no clipPath, clip-path, mask or filter (QtSvg ignores them)" $?
+
 python3 - "${UI}/kit" <<'PY'
 import pathlib, sys
 kit = pathlib.Path(sys.argv[1])
