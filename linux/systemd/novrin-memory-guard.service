@@ -1,0 +1,23 @@
+[Unit]
+Description=Novrin Memory Guard: pause background work and warn before memory runs out
+Documentation=file:///usr/libexec/novrin-memory-guard-daemon
+# Not in the first-run setup session (temporary user plasma-setup).
+ConditionUser=!plasma-setup
+After=plasma-plasmashell.service
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/libexec/novrin-memory-guard-daemon
+# Backstop: thaw anything still paused, even after a crash.
+ExecStopPost=/usr/bin/novrin-memory-guard resume
+Restart=on-failure
+RestartSec=10
+# Keep the guard small on CPU and tasks. No MemoryHigh/MemoryMax: systemd-oomd counts the reclaim
+# stall a ceiling causes as pressure and could pick the throttled guard.
+CPUQuota=25%
+TasksMax=32
+# Ask systemd-oomd to pass over the guard when it picks a cgroup.
+ManagedOOMPreference=avoid
+
+[Install]
+WantedBy=plasma-workspace.target

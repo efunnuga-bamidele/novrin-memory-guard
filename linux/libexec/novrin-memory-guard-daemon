@@ -1,0 +1,14 @@
+#!/usr/bin/python3
+"""Novrin Memory Guard watchdog (run by novrin-memory-guard.service)."""
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.realpath(__file__))
+for _base in (os.path.join(_HERE, "..", "share"), "/usr/share/novrin-memory-guard"):
+    if os.path.isdir(os.path.join(_base, "novrin_memory_guard")):
+        sys.path.insert(0, os.path.abspath(_base))
+        break
+
+from novrin_memory_guard import daemon  # noqa: E402
+
+sys.exit(daemon.main())
