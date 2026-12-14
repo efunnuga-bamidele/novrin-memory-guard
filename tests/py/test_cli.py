@@ -1,0 +1,138 @@
+"""The command: usage errors, check pacing, close, pause/resume, log, and the background states."""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+from unittest import mock
+
+from fakehost import MANAGER, REPO, HostCase
+
+from novrin_memory_guard import cli, state, units
+
+BALOO = f"{MANAGER}/background.slice/kde-baloo.service"
+SCAN = f"{MANAGER}/background.slice/novrin-shield-scan.service"
+
+
+def run(*argv):
+    """(exit code, [JSON objects printed])."""
+    out = io.StringIO()
+    with mock.patch("sys.stdout", out):
+        code = cli.main(list(argv))
+    return code, [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+class Usage(HostCase):
+    def test_usage_errors_exit_2(self):
+        for argv in ([], ["bogus"], ["status", "x"], ["pause", "now"], ["close"], ["close", "a", "b"],
+                     ["check", "--pace"], ["check", "--pace", "fast"], ["check", "--pace=-1"],
+                     ["log", "--days", "0"], ["log", "--weeks", "1"]):
+            code, out = run(*argv)
+            self.assertEqual(code, 2, argv)
+            self.assertEqual(out[0]["ok"], False)
+            self.assertTrue(out[0]["error"].startswith("Use: novrin-memory-guard"))
+
+    def test_refused_close_exit_1_through_launcher(self):
+        self.host.real_pc()
+        p = subprocess.run([sys.executable, os.path.join(REPO, "linux/bin/novrin-memory-guard"), "close",
+                            "kde-baloo.service"], capture_output=True, text=True, env=dict(os.environ), check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(json.loads(p.stdout), {"ok": False, "error": "File indexing cannot be closed from Memory Guard."})
+        self.assertEqual(run("close", "org.nothing"), (1, [{"ok": False, "error": "No app with that name is running."}]))
+
+
+class Pace(HostCase):
+    def test_pace_sleeps_between_steps(self):
+        self.host.real_pc()
+        with mock.patch.object(cli.time, "sleep") as sleep:
+            code, events = run("check", "--pace", "350")
+        steps = sum(1 for e in events if e["event"] == "step")
+        self.assertEqual(code, 0)
+        self.assertGreater(steps, 10)
+        self.assertEqual(sleep.call_args_list, [mock.call(0.35)] * steps)
+        with mock.patch.object(cli.time, "sleep") as sleep:
+            run("check")
+        sleep.assert_not_called()
+
+
+class Log(HostCase):
+    def test_days_newest_first_filtered(self):
+        now = time.time()
+        for days in (1.5, 0, 3, 0.5, 2.5, 1):
+            state.log({"time": state.now_iso(now - days * 86400), "kind": "snapshot", "n": days})
+        code, out = run("log", "--days", "2")
+        self.assertEqual(code, 0)
+        self.assertEqual([e["n"] for e in out[0]["entries"]], [0, 0.5, 1, 1.5])
+        self.assertEqual(len(run("log")[1][0]["entries"]), 6)
+
+    def test_at_most_500(self):
+        now = time.time()
+        os.makedirs(os.path.dirname(state.path("log.jsonl")), exist_ok=True)
+        with open(state.path("log.jsonl"), "w", encoding="utf-8") as f:
+            for i in range(600):
+                f.write(json.dumps({"time": state.now_iso(now - i), "kind": "snapshot", "n": i}) + "\n")
+        entries = run("log")[1][0]["entries"]
+        self.assertEqual((len(entries), entries[0]["n"], entries[-1]["n"]), (500, 0, 499))
+
+    def test_rotation_at_limit(self):
+        with mock.patch.object(state, "LOG_LIMIT", 300):
+            for i in range(8):
+                state.log({"time": state.now_iso(), "kind": "snapshot", "n": i, "pad": "x" * 40})
+        with open(state.path("log.1.jsonl"), encoding="utf-8") as f:
+            rotated = [json.loads(line)["n"] for line in f]
+        with open(state.path("log.jsonl"), encoding="utf-8") as f:
+            current = [json.loads(line)["n"] for line in f]
+        self.assertTrue(rotated and current)
+        self.assertEqual(rotated + current, list(range(rotated[0], 8)))
+        self.assertLess(os.path.getsize(state.path("log.jsonl")), 300 + 100)
+        self.assertEqual(sorted(e["n"] for e in state.read_log(7)), rotated + current)
+
+
+class PauseResume(HostCase):
+    def test_pause_records_user_and_spares_apps_and_containers(self):
+        self.host.real_pc()
+        code, out = run("pause")
+        self.assertEqual((code, out), (0, [{"ok": True, "paused": ["kde-baloo.service"]}]))
+        self.assertEqual(self.host.verb_calls("freeze"), [["kde-baloo.service"]])
+        self.assertEqual(state.load_paused()["kde-baloo.service"]["by"], "user")
+        for rel in (f"{MANAGER}/app.slice/app-com.google.Chrome-4756.scope",
+                    f"{MANAGER}/user.slice/libpod-" + "e8d32ce4" + "0" * 56 + ".scope"):
+            self.assertFalse(self.host.frozen(rel))
+        job = [j for j in run("status")[1][0]["background"] if j["unit"] == "kde-baloo.service"][0]
+        self.assertEqual((job["state"], job["pausedBy"]), ("paused", "user"))
+        self.assertEqual(state.read_log(1)[0]["action"], "pause")
+
+    def test_resume_thaws_guard_and_user_pauses(self):
+        self.host.real_pc()
+        self.host.add_unit(BALOO, 0.3, frozen=True, loaded="active")
+        self.host.add_unit(SCAN, 0.3, frozen=True, loaded="active")
+        state.save_paused({"kde-baloo.service": {"by": "guard", "since": state.now_iso()},
+                           "novrin-shield-scan.service": {"by": "user", "since": state.now_iso()}})
+        code, out = run("resume")
+        self.assertEqual((code, out), (0, [{"ok": True, "resumed": ["kde-baloo.service",
+                                                                    "novrin-shield-scan.service"]}]))
+        self.assertFalse(self.host.frozen(BALOO) or self.host.frozen(SCAN))
+        self.assertEqual(state.load_paused(), {})
+
+
+class BackgroundStates(HostCase):
+    def test_running_idle_paused_inactive(self):
+        self.host.add_unit(BALOO, 0.3, usage=1_000_000, loaded="active")
+        self.host.add_unit(SCAN, 0.3, frozen=True, loaded="active")
+        self.host.install("novrin-shield-realtime.service")
+        t = 1_800_000_000.0
+
+        def states(now):
+            return {j["unit"]: j["state"] for j in units.background(units.walk(), now=now)}
+
+        self.assertEqual(states(t), {"kde-baloo.service": "running", "novrin-shield-scan.service": "paused",
+                                     "novrin-shield-realtime.service": "inactive"})
+        self.assertEqual(states(t + 130)["kde-baloo.service"], "idle")
+        self.host.write(f"cgroup/{BALOO}/cpu.stat", "usage_usec 100000000\n")
+        self.assertEqual(states(t + 260)["kde-baloo.service"], "running")
+
+    def test_not_installed_left_out(self):
+        self.host.add_unit(BALOO, 0.3, loaded="active")
+        self.assertEqual([j["unit"] for j in units.background(units.walk())], ["kde-baloo.service"])
