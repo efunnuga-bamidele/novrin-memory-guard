@@ -186,6 +186,8 @@ naming any other unit are dropped without a thaw and logged as ignored. Prints
 `{"ok": true, "paused": [...]}` / `{"ok": true, "resumed": [...]}` (unit names). `pause` exits 1
 with `ok: false` when systemd could not be asked ("Could not ask systemd about the background jobs.") or a freeze failed
 ("Could not pause file indexing."; `paused` still lists what was frozen). Logged.
+`status` and `pause` first thaw any user pause older than 2 hours (and, when the watchdog is not
+running, any guard pause older than 30 minutes), so an expired pause ends even with the watchdog down.
 
 ## `log [--days N]`
 
@@ -219,14 +221,14 @@ empty `units` and `ignored` when `paused.json` named a unit Memory Guard does no
   closable group only, and is left out when none is closable; it runs the `close` path for that
   group. Open runs `plasmawindowed org.novrin.memoryguard`.
 - Thaw what the guard froze when memory has been calm for 60 s: on a snapshot, some avg10 under
-  2% and level `ok`, for a full minute (any trigger starts the wait again). Thaw anything the
+  2% (or no PSI readable) and level `ok`, for a full minute (any trigger starts the wait again). Thaw anything the
   guard froze 30 min ago regardless (user pauses: 2 h), logging why. On start, thaw only what an
   earlier run of the guard left in `paused.json` (not the user's pauses) and any pausable unit
   frozen with no entry there. On SIGTERM/exit, thaw what the guard froze (the unit's
   `ExecStopPost` runs `novrin-memory-guard resume` as a backstop, and that thaws everything in `paused.json` and any frozen pausable unit with no entry).
 - Never kills, never stops a unit on its own, never changes oomd settings.
-- Log: a snapshot line every 60 s and on each trigger (memory, swap, pressure, top 5 groups,
-  level), action lines for every freeze/thaw/notify/close. Trigger and action lines are
+- Log: a snapshot line every 60 s and on a trigger (memory, swap, pressure, top 5 groups,
+  level; a trigger line only when the level changes, else at most one per level every 30 s), action lines for every freeze/thaw/notify/close. Trigger and action lines are
   flushed and fsynced. Rotation at 10 MB.
 - Writes `daemon.json` (`pid`, `since`, `heartbeat`, `triggers`) on every snapshot, read by
   `status` and so by `check`'s safety tile. On a clean stop it writes `triggers: "off"`.

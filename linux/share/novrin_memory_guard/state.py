@@ -92,6 +92,7 @@ def save_daemon(data):
 IDLE_WINDOW = 120
 IDLE_SHARE = 0.02
 SAMPLE_KEEP = 600
+SAMPLE_EVERY = 30  # cpu.json is rewritten at most this often; the 120 s window needs no finer samples
 
 
 def observe_cpu(samples, unit, usage_usec, now):
@@ -106,6 +107,13 @@ def observe_cpu(samples, unit, usage_usec, now):
     kept.append([now, usage_usec])
     samples[unit] = kept[-20:]
     return idle
+
+
+def newest_sample(samples):
+    """The time of the newest sample in cpu.json's data, or None."""
+    times = [s[0] for kept in samples.values() if isinstance(kept, list)
+             for s in kept if isinstance(s, list) and len(s) == 2 and isinstance(s[0], (int, float))]
+    return max(times, default=None)
 
 
 # --- log ---------------------------------------------------------------------------------------------

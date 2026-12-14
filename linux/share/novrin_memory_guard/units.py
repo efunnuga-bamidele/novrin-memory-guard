@@ -226,6 +226,7 @@ def background(units, paused=None, now=None):
         return None
     paused = state.load_paused() if paused is None else paused
     samples = state.read_json("cpu.json", {})
+    saved = state.newest_sample(samples)
     out = []
     for name, (label, _) in PAUSABLE.items():
         props = info.get(name, {})
@@ -244,10 +245,11 @@ def background(units, paused=None, now=None):
         p = paused.get(name) if st == "paused" else None
         out.append({"unit": name, "name": label, "state": st,
                     "pausedBy": p.get("by") if p else None, "pausedSince": p.get("since") if p else None})
-    try:
-        state.write_json("cpu.json", samples)
-    except OSError:
-        pass
+    if saved is None or not 0 <= now - saved < state.SAMPLE_EVERY:  # fsynced, so not on every call
+        try:
+            state.write_json("cpu.json", samples)
+        except OSError:
+            pass
     return out
 
 
