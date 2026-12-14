@@ -46,9 +46,13 @@ def pause(by="user", reason="", skip=(), now=None):
         try:
             with state.locked():
                 paused = state.load_paused()
+                if u.name in paused or units.is_frozen(u):
+                    continue  # paused meanwhile by the other side; keep who paused it
                 paused[u.name] = {"by": by, "since": state.now_iso(now)}
                 state.save_paused(paused)
-                if units.freeze(u):
+                # A freeze that times out can still land: keep the record if the unit is frozen,
+                # so the calm thaw and the caps still see it.
+                if units.freeze(u) or units.is_frozen(units.find(units.walk(), u.name)):
                     frozen.append(u.name)
                 else:
                     paused.pop(u.name, None)
@@ -61,12 +65,14 @@ def pause(by="user", reason="", skip=(), now=None):
     return frozen, failed
 
 
-def resume(which=lambda unit, entry: True, why="", orphans=False):
+def resume(which=lambda unit, entry: True, why="", orphans=False, wait=True):
     """Thaws the paused.json entries `which` selects; with `orphans`, also any pausable job that is
     frozen but has no entry at all (left by a crash). Entries for units Memory Guard does not pause
-    are dropped unthawed. Returns the thawed unit names."""
-    with state.locked():
+    are dropped unthawed. Returns the thawed unit names. With wait=False it raises BlockingIOError
+    when the lock is held (a pause or resume is under way)."""
+    with state.locked(wait):
         paused = state.load_paused()
+        before = dict(paused)
         ignored = sorted(u for u in paused if u not in units.PAUSABLE)
         for u in ignored:
             paused.pop(u)
@@ -78,7 +84,8 @@ def resume(which=lambda unit, entry: True, why="", orphans=False):
                     and units.is_frozen(units.find(all_units, name)) and units.thaw(name)]
         for u in done:
             paused.pop(u, None)
-        state.save_paused(paused)
+        if paused != before:
+            state.save_paused(paused)
     if ignored:
         state.action("resume", f"Ignored {fmt.join(ignored)} in the paused list: Memory Guard only "
                                "pauses its own background jobs.", units=[], ignored=ignored)
@@ -93,7 +100,7 @@ GUARD_CAP = 30 * 60
 USER_CAP = 2 * 3600
 
 
-def thaw_expired(now=None, guard=True):
+def thaw_expired(now=None, guard=True, wait=True):
     """Thaws pauses past their cap: the guard's after 30 minutes (when `guard`), the user's after
     2 hours. Returns (guard units, user units) thawed. Run by the watchdog and by `status`/`pause`,
     so an expired pause is thawed even when the watchdog is not running."""
@@ -105,6 +112,6 @@ def thaw_expired(now=None, guard=True):
             return entry.get("by") == by and since is not None and now - since >= cap
         return pick
 
-    by_guard = resume(over(GUARD_CAP, "guard"), " after 30 minutes paused") if guard else []
-    by_user = resume(over(USER_CAP, "user"), " after 2 hours paused")
+    by_guard = resume(over(GUARD_CAP, "guard"), " after 30 minutes paused", wait=wait) if guard else []
+    by_user = resume(over(USER_CAP, "user"), " after 2 hours paused", wait=wait)
     return by_guard, by_user

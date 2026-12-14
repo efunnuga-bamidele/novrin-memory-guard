@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from unittest import mock
 
@@ -169,6 +170,40 @@ class NoFrozenWithoutRecord(HostCase):
         self.assertEqual((code, out[0]["ok"], out[0]["paused"]), (1, False, []))
         self.assertEqual(self.host.verb_calls("freeze"), [])
         self.assertFalse(self.host.frozen(BALOO))
+
+    def test_freeze_that_times_out_but_lands_keeps_its_record(self):
+        real = units.freeze
+
+        def slow(u):
+            real(u)
+            return False  # systemctl timed out, the freeze still landed
+        with mock.patch.object(units, "freeze", side_effect=slow):
+            run("pause")
+        self.assertTrue(self.host.frozen(BALOO))
+        self.assertIn("kde-baloo.service", state.load_paused())
+
+    def test_pause_keeps_who_paused_first(self):
+        # The job list was read just before the user's pause landed: it still says "running".
+        state.save_paused({"kde-baloo.service": {"by": "user", "since": state.now_iso()}})
+        self.host.add_unit(BALOO, 0.3, frozen=True, loaded="active")
+        stale = [{"unit": "kde-baloo.service", "state": "running"}]
+        with mock.patch.object(units, "background", return_value=stale):
+            run("pause")
+        self.assertEqual(state.load_paused()["kde-baloo.service"]["by"], "user")
+        self.assertEqual(self.host.verb_calls("freeze"), [])
+
+    def test_status_does_not_wait_for_the_lock(self):
+        state.save_paused({"kde-baloo.service": {"by": "user", "since": "2000-01-01T00:00:00Z"}})
+        result = []
+        with state.locked():
+            t = threading.Thread(target=lambda: result.append(run("status")), daemon=True)
+            t.start()
+            t.join(20)
+        self.assertFalse(t.is_alive(), "status waited for the lock")
+        code, out = result[0]
+        self.assertEqual(code, 0)
+        self.assertEqual(self.host.verb_calls("thaw"), [])
+        self.assertIn("kde-baloo.service", state.load_paused())
 
     def test_unwritable_state_still_gives_status(self):
         state.save_paused({"kde-baloo.service": {"by": "user", "since": "2000-01-01T00:00:00Z"}})

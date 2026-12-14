@@ -58,11 +58,12 @@ def write_json(name, data):
 
 
 @contextlib.contextmanager
-def locked():
-    """Serialises read-modify-write of paused.json between the watchdog and the command."""
+def locked(wait=True):
+    """Serialises read-modify-write of paused.json between the watchdog and the command. With
+    wait=False it raises BlockingIOError at once when someone else holds the lock."""
     os.makedirs(env.state_dir(), exist_ok=True)
     with open(path(".lock"), "a", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+        fcntl.flock(f, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             yield
         finally:

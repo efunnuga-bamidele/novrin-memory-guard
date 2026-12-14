@@ -187,7 +187,9 @@ naming any other unit are dropped without a thaw and logged as ignored. Prints
 with `ok: false` when systemd could not be asked ("Could not ask systemd about the background jobs.") or a freeze failed
 ("Could not pause file indexing."; `paused` still lists what was frozen). Logged.
 `status` and `pause` first thaw any user pause older than 2 hours (and, when the watchdog is not
-running, any guard pause older than 30 minutes), so an expired pause ends even with the watchdog down.
+running, any guard pause older than 30 minutes), so an expired pause ends even with the watchdog down. This is best effort: while a pause or resume
+is under way it is skipped (the next `status` tries again), and a state directory that cannot be
+written does not stop the command. A freeze that times out but still lands keeps its record.
 
 ## `log [--days N]`
 
