@@ -1,12 +1,17 @@
-"""novrin-memory-guard: status, check, close, pause, resume, log. JSON on stdout (see docs/cli.md)."""
+"""novrin-memory-guard: status, check, close, pause, resume, log, settings. JSON on stdout (see docs/cli.md)."""
 
 import json
+import re
 import sys
 import time
 
-from . import actions, fmt, readers, report, state
+from . import actions, fmt, readers, report, settings, state, units
 
-USAGE = "Use: novrin-memory-guard status | check [--pace MS] | close <id> | pause | resume | log [--days N]"
+USAGE = ("Use: novrin-memory-guard status [--brief] | check [--pace MS] | close <id> | pause | resume | "
+         "log [--days N] | settings [pause on|off | warn on|off | mute <id> | unmute <id> | budget <id> <GB>|off]")
+GB_RE = re.compile(r"^\d+(\.\d)?$")  # "4" or "4.5": at most one decimal
+SAVE_FAILED = "Could not save Memory Guard's settings."
+STATE_FAILED = "Memory Guard could not write its state folder."
 
 
 def _print(obj):
@@ -29,10 +34,85 @@ def _option(args, flag):
     return int(value)
 
 
+def _switch(word):
+    if word not in ("on", "off"):
+        raise ValueError
+    return word == "on"
+
+
+def _app_id(text):
+    if not settings.ID_RE.match(text):
+        raise ValueError
+    return text
+
+
+def _settings_change(args):
+    """`settings` arguments -> (fields to change, log sentence, app id the sentence names as {app} or
+    None). ValueError on a usage error. [] -> (None, None, None): only print the settings."""
+    if not args:
+        return None, None, None
+    verb, rest = args[0], args[1:]
+    if verb in ("pause", "warn") and len(rest) == 1:
+        on = _switch(rest[0])
+        word = "on" if on else "off"
+        if verb == "pause":
+            return {"pauseBackground": on}, f"Turned {word} pausing background work.", None
+        return {"warnLow": on}, f"Turned {word} warnings when memory is nearly full.", None
+    if verb in ("mute", "unmute") and len(rest) == 1:
+        gid = _app_id(rest[0])
+        muted = set(settings.load()["muted"])
+        muted = muted | {gid} if verb == "mute" else muted - {gid}
+        return {"muted": sorted(muted)}, ("Muted" if verb == "mute" else "Unmuted") + " warnings for {app}.", gid
+    if verb == "budget" and len(rest) == 2:
+        gid = _app_id(rest[0])
+        budgets = dict(settings.load()["budgets"])
+        if rest[1] == "off":
+            budgets.pop(gid, None)
+            return {"budgets": budgets}, "Removed the budget for {app}.", gid
+        if not GB_RE.match(rest[1]):
+            raise ValueError
+        size = round(float(rest[1]) * fmt.GB)
+        if not settings.MIN_BUDGET <= size <= settings.MAX_BUDGET:
+            raise ValueError
+        budgets[gid] = size
+        return {"budgets": budgets}, f"Set a {fmt.size(size)} budget for {{app}}.", gid
+    raise ValueError
+
+
+def _settings(args):
+    """The `settings` command: (exit code, JSON object). ValueError on a usage error."""
+    fields, sentence, gid = _settings_change(args)
+    if fields is None:
+        return 0, {"ok": True, "settings": settings.load()}
+    if gid is not None:  # name the app as status does when it is running, else by its id
+        group = next((g for g in units.groups(units.walk()) if g["id"] == gid), None)
+        sentence = sentence.format(app=group["name"] if group else gid)
+    try:
+        new = settings.change(**fields)
+    except OSError:
+        return 1, {"ok": False, "error": SAVE_FAILED}
+    try:  # the settings are saved: a log that cannot be written does not undo that
+        state.action("settings", sentence)
+    except OSError as e:
+        sys.stderr.write(f"novrin-memory-guard: could not log the change: {e}\n")
+    return 0, {"ok": True, "settings": new}
+
+
 def main(argv):
+    try:
+        return _main(argv)
+    except OSError as e:
+        sys.stderr.write(f"novrin-memory-guard: {e}\n")
+        _print({"ok": False, "error": STATE_FAILED})
+        return 1
+
+
+def _main(argv):
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     try:
-        if cmd in ("status", "pause", "resume") and args:
+        if cmd == "status" and args not in ([], ["--brief"]):
+            raise ValueError
+        if cmd in ("pause", "resume") and args:
             raise ValueError
         if cmd == "check":
             pace = _option(args, "--pace") or 0
@@ -43,26 +123,34 @@ def main(argv):
                 raise ValueError
         elif cmd == "close" and len(args) != 1:
             raise ValueError
+        elif cmd == "settings":
+            code, out = _settings(args)
+            _print(out)
+            return code
         elif cmd not in ("status", "pause", "resume", "close"):
             raise ValueError
     except ValueError:
         _print({"ok": False, "error": USAGE})
         return 2
 
+    running = report.ASK
     if cmd in ("status", "pause"):
+        running = report.guard_running()  # asked once: the cap below and status share the answer
         # The window polls status every 10 s, so an expired pause is thawed even with the watchdog
         # down. The guard's own cap is left to a running watchdog, which also starts its cooldown.
         # Best effort: a state directory that cannot be written must not stop status or pause.
         # wait=False: the window polls status every 10 s and must not queue behind a pause that
         # holds the lock across a slow freeze; the next poll tries again.
         try:
-            actions.thaw_expired(guard=report.guard_running() is not True, wait=False)
+            actions.thaw_expired(guard=running is not True, wait=False)
         except BlockingIOError:
             pass
         except OSError as e:
             sys.stderr.write(f"novrin-memory-guard: could not check pause limits: {e}\n")
-    if cmd == "status":
-        _print(report.status())
+    if cmd == "status" and args:
+        _print(report.brief(running=running))
+    elif cmd == "status":
+        _print(report.status(running=running))
     elif cmd == "check":
         for event in report.check_events(report.status()):
             _print(event)
@@ -85,7 +173,12 @@ def main(argv):
             return 1
         _print({"ok": True, "paused": frozen})
     elif cmd == "resume":
-        _print({"ok": True, "resumed": actions.resume(orphans=True)})
+        failed = []
+        resumed = actions.resume(orphans=True, failed=failed)
+        if failed:
+            _print({"ok": False, "resumed": resumed, "error": f"Could not resume {actions.phrases(failed)}."})
+            return 1
+        _print({"ok": True, "resumed": resumed})
     elif cmd == "log":
         _print({"entries": state.read_log(days)})
     return 0

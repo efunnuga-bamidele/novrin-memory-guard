@@ -85,27 +85,31 @@ def cpu_usage(u):
 
 # --- names -----------------------------------------------------------------------------------------
 
-def _desktop_name(path):
-    section = None
+def _desktop_fields(path):
+    """(Name=, Categories= list) of a .desktop file's [Desktop Entry] section."""
+    section, name, categories = None, None, []
     for line in (env.read_text(path) or "").splitlines():
         line = line.strip()
         if line.startswith("["):
             section = line
-        elif section == "[Desktop Entry]" and line.startswith("Name="):
-            return line[5:].strip() or None
-    return None
+        elif section == "[Desktop Entry]" and line.startswith("Name=") and name is None:
+            name = line[5:].strip() or None
+        elif section == "[Desktop Entry]" and line.startswith("Categories="):
+            categories = [c.strip() for c in line[11:].split(";") if c.strip()]
+    return name, categories
 
 
-def desktop_entry(app_id):
-    """(desktop id, Name=) for an app id: exact file first, then a case-insensitive '…<.id>' match,
-    then '<anything>-<id>.desktop' (a distrobox export such as aevora-claude-com.anthropic.Claude)."""
+def desktop_lookup(app_id):
+    """(desktop id, Name=, is a terminal) for an app id: exact file first, then a case-insensitive
+    '…<.id>' match, then '<anything>-<id>.desktop' (a distrobox export such as
+    aevora-claude-com.anthropic.Claude). A terminal has TerminalEmulator in Categories=."""
     dirs = [os.path.join(d, "applications") for d in env.data_dirs()]
     for d in dirs:
         p = os.path.join(d, f"{app_id}.desktop")
         if os.path.isfile(p):
-            name = _desktop_name(p)
+            name, categories = _desktop_fields(p)
             if name:
-                return app_id, name
+                return app_id, name, "TerminalEmulator" in categories
     want = app_id.lower()
     for d in dirs:
         try:
@@ -115,9 +119,9 @@ def desktop_entry(app_id):
         for f in files:
             stem = f[:-8] if f.endswith(".desktop") else None
             if stem and (stem.lower() == want or stem.lower().endswith("." + want)):
-                name = _desktop_name(os.path.join(d, f))
+                name, categories = _desktop_fields(os.path.join(d, f))
                 if name:
-                    return stem, name
+                    return stem, name, "TerminalEmulator" in categories
     for d in dirs:
         try:
             files = sorted(os.listdir(d))
@@ -125,10 +129,16 @@ def desktop_entry(app_id):
             continue
         for f in files:
             if f.lower().endswith("-" + want + ".desktop"):
-                name = _desktop_name(os.path.join(d, f))
+                name, categories = _desktop_fields(os.path.join(d, f))
                 if name:
-                    return app_id, name
+                    return app_id, name, "TerminalEmulator" in categories
     return None
+
+
+def desktop_entry(app_id):
+    """(desktop id, Name=) for an app id, or None (see desktop_lookup)."""
+    found = desktop_lookup(app_id)
+    return found[:2] if found else None
 
 
 def container_name(full_hash):
@@ -147,7 +157,9 @@ def listed(u):
 def classify(u, cache):
     """(id, name, kind, closable) for one unit. `cache` keeps looked-up names between calls.
     Only launched apps (app-<id>-<n>.scope, app-<id>@<x>.service in app.slice) are closable: plain
-    services there (flatpak-session-helper, portals, dbus-*) keep the session working."""
+    services there (flatpak-session-helper, portals, dbus-*) keep the session working. A terminal
+    (TerminalEmulator in its .desktop Categories=) is an app but not closable: closing it ends
+    everything running in it."""
     m = CONTAINER_RE.match(u.name)
     if m:
         key = ("container", m.group(1))
@@ -163,14 +175,21 @@ def classify(u, cache):
                 app_id = app_id[len(prefix):]
         key = ("app", app_id)
         if key not in cache:
-            cache[key] = desktop_entry(app_id) or (app_id, app_id)
-        gid, name = cache[key]
-        return gid, name, "app", True
+            cache[key] = desktop_lookup(app_id) or (app_id, app_id, False)
+        gid, name, terminal = cache[key]
+        return gid, name, "app", not terminal
     if u.name in PAUSABLE:
         name = PAUSABLE[u.name][0]
     else:
         name = unescape(u.name.rsplit(".", 1)[0])
     return u.name, name, "service", False
+
+
+def reason(kind, closable):
+    """Why a group cannot be closed: "terminal", "container" or "service"; None when it can."""
+    if closable:
+        return None
+    return "terminal" if kind == "app" else kind
 
 
 def groups(units, cache=None):
@@ -182,7 +201,7 @@ def groups(units, cache=None):
             continue
         gid, name, kind, closable = classify(u, cache)
         g = by_id.setdefault(gid, {"id": gid, "name": name, "kind": kind, "bytes": 0, "units": [],
-                                   "closable": closable})
+                                   "closable": closable, "reason": reason(kind, closable)})
         g["bytes"] += u.bytes
         g["units"].append(u.name)
     return sorted(by_id.values(), key=lambda g: (-g["bytes"], g["id"]))

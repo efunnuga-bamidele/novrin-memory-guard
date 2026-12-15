@@ -2,7 +2,7 @@
 
 import time
 
-from . import VERSION, env, fmt, readers, state, units
+from . import VERSION, env, fmt, readers, settings, state, units
 
 TILES = ["memory", "apps", "background", "swap", "safety", "history"]
 HEARTBEAT_FRESH = 150  # seconds: the watchdog writes one every 60 s
@@ -42,14 +42,39 @@ def triggers_armed(daemon, running, now):
             and 0 <= now - beat <= HEARTBEAT_FRESH)
 
 
-def status(now=None):
+ASK = object()  # status(running=ASK): ask systemctl whether the watchdog runs
+
+
+def budgeted(grps, budgets):
+    """Adds each group's `budget` (bytes or None) and `over`; returns the ids over budget."""
+    for g in grps:
+        g["budget"] = budgets.get(g["id"])
+        g["over"] = g["budget"] is not None and g["bytes"] > g["budget"]
+    return [g["id"] for g in grps if g["over"]]
+
+
+def brief(now=None, running=ASK):
+    """What the tray polls every 30 s: no group names, no background jobs, one systemctl call."""
+    now = time.time() if now is None else now
+    mem = readers.memory()
+    psi = readers.pressure()
+    budgets = settings.load()["budgets"]
+    over = budgeted(units.groups(units.walk()), budgets) if budgets else []
+    return {"version": VERSION, "time": state.now_iso(now), "level": readers.level(mem, psi), "memory": mem,
+            "pressure": psi, "overBudget": over,
+            "guard": {"running": guard_running() if running is ASK else running}}
+
+
+def status(now=None, running=ASK):
     now = time.time() if now is None else now
     info = readers.meminfo()
     mem = readers.memory(info)
     psi = readers.pressure()
     all_units = units.walk()
     grps = units.groups(all_units)
-    running = guard_running()
+    prefs = settings.load()
+    over = budgeted(grps, prefs["budgets"])
+    running = guard_running() if running is ASK else running
     daemon = state.load_daemon()
     counts = history(state.read_log(7, now=now, limit=10 ** 9))
     return {
@@ -66,6 +91,8 @@ def status(now=None):
         "guard": {"running": running, "since": daemon.get("since") if running else None,
                   "triggers": "armed" if triggers_armed(daemon, running, now) else "off"},
         "history": {"days": 7, **counts, "oomdKills": oomd_kills()},
+        "settings": prefs,
+        "overBudget": over,
     }
 
 
@@ -94,9 +121,10 @@ def _apps(st):
         return steps, _tile("apps", "No apps found", "Nothing to measure", "ok", "Normal")
     top = grps[0]
     large = top["bytes"] > 0.30 * (st["memory"]["total"] or 1)
+    chip = "Over budget" if st.get("overBudget") else "Large" if large else "Normal"
     return steps, _tile("apps", f"{units.short_name(top)}, {fmt.size(top['bytes'])}",
                         f"Biggest of {fmt.plural(st['groupCount'], 'app', 'apps')}",
-                        "attention" if large else "ok", "Large" if large else "Normal")
+                        "ok" if chip == "Normal" else "attention", chip)
 
 
 def _background(st):
