@@ -211,6 +211,11 @@ empty `units` and `ignored` when `paused.json` named a unit Memory Guard does no
 - Level: `high` when some avg10 ≥ 25 or full avg10 ≥ 10 or available < 5% of total; `mild`
   when some avg10 ≥ 7.5 or available < 10%; else `ok`. A fired trigger counts as at least that
   level.
+- Settings (`settings.json`, read on every snapshot and trigger): with `pauseBackground` off the
+  watchdog pauses nothing (it still warns) and on its next snapshot thaws what it had paused
+  ("Resumed file indexing. Pausing background work was turned off."); user pauses still work. With
+  `warnLow` off there is no "Memory is running low" notification. Muted app ids get no growing-app or
+  budget notification and are not offered as the low-memory Close.
 - mild (or high): freeze the pausable units that are running or idle, `by: "guard"`. Pausable:
   `kde-baloo.service`, `novrin-shield-scan.service`, `novrin-shield-realtime.service`, and
   nothing else. Containers (`libpod-*.scope`) are never paused; neither is anything else in
@@ -219,20 +224,58 @@ empty `units` and `ignored` when `paused.json` named a unit Memory Guard does no
 - high: one notification at most every 10 min (`notify-send --app-name="Memory Guard"
   --icon=org.novrin.memoryguard --action=close="Close <short name>" --action=open="Open Memory
   Guard" --wait`, run without blocking the loop): title "Memory is running low", body "Biggest
-  now: <top 3 with sizes>. Background work is paused." The Close button is offered for the biggest
-  closable group only, and is left out when none is closable; it runs the `close` path for that
-  group. Open runs `plasmawindowed org.novrin.memoryguard`.
+  now: <top 3 with sizes>. Background work is paused." (the last sentence is left out when
+  `pauseBackground` is off). The Close button is offered for the biggest closable group that is not
+  muted only, and is left out when there is none; it runs the `close` path for that group (which
+  checks again that it is closable). Open runs `plasmawindowed org.novrin.memoryguard`. Every
+  notification below goes the same way: `notify-send --wait` run without blocking the loop, the
+  body HTML-escaped, one thread waiting for the answer.
+- Growth: on each 60 s snapshot the watchdog records every listed group's bytes in `growth.json`
+  (state folder): `{"samples": [{"time": "<iso>", "groups": {"<id>": <bytes>, …}}, …]}`, keeping 35
+  minutes, written with `write_json` at most once a minute. `grew` for a group = bytes now − bytes in
+  the oldest sample that is at least 30 minutes old and contains the group; `null` if there is none,
+  when the group is missing from the newest sample, or when the newest sample is over 150 s old (no
+  watchdog). Samples survive a restart.
+- Growing-app warning (each 60 s snapshot): an app (`kind` `app`) whose `grew` ≥ 1.5 GB, whose bytes
+  now ≥ 2 GB, that did not shrink by more than 256 MB between any two samples in the window (from
+  the sample `grew` is measured from to now), and is not muted. At most one per app per 2 hours
+  (kept in memory). Title "<Name> keeps growing", body "<Name> grew <x.x> GB in 30 minutes and now
+  uses <y.y> GB. Closing and reopening it gives the memory back." Buttons: `close` "Close <short>"
+  (only when closable), `mute` "Don't warn about <short>" (runs `settings.mute`, the same code as
+  `settings mute`, logged as action `settings`: "Muted warnings for <Name> from the notification."),
+  `open` "Open Memory Guard". Logged as action `growing` with `group`, `bytes`, `grew`.
+- Budgets (each 60 s snapshot): a group over its budget that is not muted gets one notification,
+  then none until it falls under 90% of its budget (re-armed; a group that is not running counts as
+  0 bytes) and not more than once per 30 minutes per group. Title "<Name> is over its budget", body
+  "<Name> uses <x.x> GB, over the <y.y> GB budget you set." Buttons close (when closable), mute,
+  open, as above. Logged as action `budget` with `group`, `bytes`, `budget`. Nothing is throttled
+  or closed: a budget only warns.
+- When systemd-oomd closes an app (each 60 s snapshot): the watchdog reads new systemd-oomd lines
+  (`journalctl -u systemd-oomd -o json --no-pager -q --after-cursor <cursor>`; with no cursor yet,
+  `--since -2min`; the cursor of the last entry read is kept in `daemon.json` as `oomdCursor`, so a
+  restart reads on from there). For each `Killed <cgroup path> due to …` line whose path is below
+  this user's `/user.slice/user-<uid>.slice/user@<uid>.service/`: it names the group as `status`
+  would from the unit at the end of the path (an app scope or service gives the app's name, a
+  container its container name, else the unit name) and logs action `oomd` with `group` and `what`
+  ("systemd-oomd closed Google Chrome, to keep the desktop running."). The first 3 such lines of a
+  snapshot are also notified: title "Memory ran out", body "To keep the desktop running, the system
+  closed <Name>. Unsaved work in it may be lost." (when the reason mentions swap: "… closed <Name>
+  because swap was nearly full. …"), button `open` only. Kills under other users or outside the
+  user manager are ignored. If the journal cannot be read, nothing happens (no error).
+  `history.oomdKills` is unchanged. Each snapshot runs `journalctl` once at most.
 - Thaw what the guard froze when memory has been calm for 60 s: on a snapshot, some avg10 under
   2% (or no PSI readable) and level `ok`, for a full minute (any trigger starts the wait again). Thaw anything the
   guard froze 30 min ago regardless (user pauses: 2 h), logging why. On start, thaw only what an
   earlier run of the guard left in `paused.json` (not the user's pauses) and any pausable unit
   frozen with no entry there. On SIGTERM/exit, thaw what the guard froze (the unit's
   `ExecStopPost` runs `novrin-memory-guard resume` as a backstop, and that thaws everything in `paused.json` and any frozen pausable unit with no entry).
-- Never kills, never stops a unit on its own, never changes oomd settings.
+- Never kills, never stops a unit on its own, never changes oomd settings. Growth and budgets only
+  warn; an app is closed only from a notification's Close button the user clicks.
 - Log: a snapshot line every 60 s and on a trigger (memory, swap, pressure, top 5 groups,
-  level; a trigger line only when the level changes, else at most one per level every 30 s), action lines for every freeze/thaw/notify/close. Trigger and action lines are
+  level; a trigger line only when the level changes, else at most one per level every 30 s), action lines for every freeze/thaw/notify/close and for
+  `growing`, `budget`, `oomd` and a mute from a notification (`settings`). Trigger and action lines are
   flushed and fsynced. Rotation at 10 MB.
-- Writes `daemon.json` (`pid`, `since`, `heartbeat`, `triggers`) on every snapshot, read by
+- Writes `daemon.json` (`pid`, `since`, `heartbeat`, `triggers`, `oomdCursor`) on every snapshot, read by
   `status` and so by `check`'s safety tile. On a clean stop it writes `triggers: "off"`.
 
 ### The user unit (`novrin-memory-guard.service`)
@@ -310,43 +353,6 @@ broken file or field means that field's default. Budgets are 0.25 GB to 1 TB; id
 - `cli.main` catches `OSError` from any command and prints `{"ok": false, "error": "Memory Guard
   could not write its state folder."}` (exit 1) instead of a Python traceback.
 - A test pins that `status` applies the 30-minute guard cap only when the watchdog is not running.
-
-### Growth (`growth.json` in the state folder)
-
-The watchdog records every listed group's bytes on each 60 s snapshot: `{"samples": [{"time":
-"<iso>", "groups": {"<id>": <bytes>, …}}, …]}`, keeping 35 minutes, written with `write_json` (no
-fsync needed beyond what write_json does; at most once a minute). `grew` for a group = bytes now −
-bytes in the oldest sample that is at least 30 minutes old and contains the group; `null` if there
-is none. A group missing from the newest sample has no `grew`.
-
-Growing-app warning (watchdog, on each snapshot): an app (`kind` `app`) whose `grew` ≥ 1.5 GB, whose
-bytes now ≥ 2 GB, and that did not shrink by more than 256 MB between any two samples in the window,
-and is not muted. At most one per app per 2 hours (kept in memory). Notification title
-"<Name> keeps growing", body "<Name> grew <x.x> GB in 30 minutes and now uses <y.y> GB. Closing and
-reopening it gives the memory back." Actions: `close` "Close <short>" (only when closable), `mute`
-"Don't warn about <short>" (runs the same code as `settings mute`), `open` "Open Memory Guard".
-Logged as action `growing` with `group`, `bytes`, `grew`.
-
-### Budgets (watchdog)
-
-On each snapshot, an app over its budget that is not muted gets one notification, then none until it
-falls under 90% of its budget (re-armed) and not more than once per 30 minutes per app. Title
-"<Name> is over its budget", body "<Name> uses <x.x> GB, over the <y.y> GB budget you set." Actions:
-close (when closable), mute, open, as above. Logged as action `budget`. Nothing is throttled or
-closed: a budget only warns.
-
-### When systemd-oomd closes an app (watchdog)
-
-On each snapshot the watchdog reads new systemd-oomd lines (`journalctl -u systemd-oomd -o json
---no-pager -q --after-cursor <cursor>`; first run: `--since -2min`; the cursor of the last entry read
-is kept in `daemon.json` as `oomdCursor`). For each `Killed <cgroup path> due to …` line whose path
-is under this user's `user@<uid>.service`: name the group as `status` would from the unit at the end
-of the path (an `app-<id>-<n>.scope` gives the app's name; a container its container name; else the
-unit name), and notify: title "Memory ran out", body "To keep the desktop running, the system closed
-<Name>. Unsaved work in it may be lost." (a line with `swap` in the reason: "… closed <Name> because
-swap was nearly full. …"). One notification per line, at most 3 per snapshot. Action `open`.
-Logged as action `oomd` with `group`, `what`. If the journal cannot be read, nothing happens (no
-error). `history.oomdKills` is unchanged.
 
 ### Window and tray
 
