@@ -44,3 +44,12 @@ Android 7+ lets no app see other apps' memory or pause or close them. So Memory 
 - Storage: free space (low storage slows phones).
 - History: the app samples free memory every 15 min (WorkManager) and keeps 7 days on the phone; lowest point per day.
 - No INTERNET permission, no analytics. Kotlin + Compose, minSdk 29, same toolchain, signing and CI as Shield/VPN Android. Wording test bans "boost", "clean", "speed up", "kill".
+
+## 1.1.0 (approved by the user, 15 Dec 2026)
+- Settings (gear in the window, `settings` command): pause background work on/off, low-memory warning on/off, muted apps, per-app memory budgets.
+- Budgets only warn (notification with Close / Don't warn / Open). A hard cap (MemoryHigh/MemoryMax) was ruled out: oomd counts a capped app's reclaim stall as pressure and would kill it whole; Release 29 removed per-app ceilings for that reason.
+- Growing-app warning (≥ 1.5 GB in 30 min, ≥ 2 GB now, no real shrink in between, once per app per 2 h).
+- A plain notification when systemd-oomd closes one of the user's apps.
+- Tray: amber dot and NeedsAttention while memory is tight or an app is over budget; tooltip with free memory. `status --brief` every 30 s.
+- Terminals are never closable (closing one ends every Claude Code session in it).
+- Contract: docs/cli.md.

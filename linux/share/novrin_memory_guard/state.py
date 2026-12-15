@@ -46,12 +46,16 @@ def read_json(name, default):
     return data if isinstance(data, type(default)) else default
 
 
-def write_json(name, data):
+def write_json(name, data, compact=False):
+    """Writes atomically (temp file + rename, fsynced); `compact` drops the indent and spaces."""
     os.makedirs(env.state_dir(), exist_ok=True)
     target = path(name)
     tmp = f"{target}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1, sort_keys=True)
+        if compact:
+            json.dump(data, f, separators=(",", ":"), sort_keys=True)
+        else:
+            json.dump(data, f, indent=1, sort_keys=True)
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, target)
@@ -137,8 +141,9 @@ def log(entry, sync=False):
                 os.fsync(f.fileno())
 
 
-def action(kind, what, **extra):
-    log({"time": now_iso(), "kind": "action", "action": kind, "what": what, **extra}, sync=True)
+def action(kind, what, at=None, **extra):
+    """An action line, timed now or at `at` (seconds since the epoch) when it happened earlier."""
+    log({"time": now_iso(at), "kind": "action", "action": kind, "what": what, **extra}, sync=True)
 
 
 def read_log(days, now=None, limit=500):

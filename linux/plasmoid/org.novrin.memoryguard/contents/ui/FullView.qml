@@ -1,7 +1,8 @@
 // The Memory Guard view: a 64 px rail and the check-up page. Idle: the emblem, what the guard does
 // and a live line from status. Checking: a 3x3 grid where the active tile spans 2x2 (Logic.mgLayout).
 // Done: the headline and a 3x2 grid with each tile's result and its action (Close an app…, Pause now
-// or Resume, View log). The round button at the bottom runs, stops and repeats the check-up.
+// or Resume, View log). The round button at the bottom runs, stops and repeats the check-up. The
+// rail's gear opens Settings (the two switches, budgets and muted apps).
 // Original Novrin work.
 import QtQuick
 import QtQuick.Layouts
@@ -17,7 +18,10 @@ Item {
     readonly property bool hasRail: width >= 700
     readonly property var check: store.check
     readonly property var layout: store.phase === "check" ? Logic.mgLayout(check.active) : Logic.doneLayout()
-    readonly property var closable: (store.status.groups || []).filter(g => g.closable)
+    readonly property var groups: store.status.groups || []
+    readonly property var closable: groups.filter(g => g.closable)
+    readonly property var budgetRows: Logic.budgetRows(store.status, store.settings)
+    readonly property var mutedRows: Logic.mutedRows(store.status, store.settings)
 
     // In its own window there is no "popup opened": read the status when shown.
     Component.onCompleted: if (store.windowed) store.refreshStatus()
@@ -55,7 +59,8 @@ Item {
                 { name: i18n("Check-up"), icon: "view-statistics-symbolic", tile: -1 },
                 { name: i18n("Apps"), icon: "view-list-details-symbolic", tile: 1 },
                 { name: i18n("Background work"), icon: "media-playback-pause-symbolic", tile: 2 },
-                { name: i18n("History"), icon: "document-open-recent-symbolic", tile: 5 }
+                { name: i18n("History"), icon: "document-open-recent-symbolic", tile: 5 },
+                { name: i18n("Settings"), icon: Qt.resolvedUrl("../images/settings.svg"), tile: -2 }
             ]
             delegate: Kit.RailButton {
                 required property var modelData
@@ -63,7 +68,10 @@ Item {
                 text: modelData.name
                 iconName: modelData.icon
                 checked: modelData.tile === -1
-                onClicked: if (modelData.tile >= 0) view.point(modelData.tile)
+                onClicked: {
+                    if (modelData.tile >= 0) view.point(modelData.tile);
+                    else if (modelData.tile === -2) { view.store.readSettings(); settingsSheet.open(); }
+                }
             }
         }
     }
@@ -187,7 +195,7 @@ Item {
                     emblem: "../images/" + modelData.id + ".svg"
                     phase: view.tileState(index)
                     highlighted: view.highlight === index
-                    steps: info.steps
+                    steps: modelData.id === "apps" ? Logic.appSteps(info.steps, view.groups) : info.steps
                     working: !info.result
                     result: info.result ? info.result.result : ""
                     sub: info.result ? info.result.sub : ""
@@ -225,6 +233,7 @@ Item {
     Kit.Sheet {
         id: closeSheet
         anchors.fill: parent
+        sheetWidth: 560
         title: i18n("Close an app")
         Text {
             textFormat: Text.PlainText
@@ -243,15 +252,30 @@ Item {
             color: Kit.Tokens.tertiary
         }
         Repeater {
-            model: view.closable
+            model: view.groups
             delegate: RowLayout {
                 required property var modelData
                 readonly property string outcome: view.store.closed[modelData.id] || ""
+                readonly property string reason: Logic.reasonText(modelData)
                 Layout.fillWidth: true
-                Layout.preferredHeight: 48
+                Layout.preferredHeight: 56
                 spacing: 12
-                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight; font.family: Kit.Tokens.family; font.pixelSize: 15; color: Kit.Tokens.text }
-                Text { textFormat: Text.PlainText; text: Logic.gb(modelData.bytes); font.family: Kit.Tokens.family; font.pixelSize: 14; font.weight: Font.DemiBold; color: Qt.rgba(226 / 255, 232 / 255, 1, 0.86) }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight; font.family: Kit.Tokens.family; font.pixelSize: 15; color: Kit.Tokens.text }
+                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: Logic.appValue(modelData); elide: Text.ElideRight; font.family: Kit.Tokens.family; font.pixelSize: 13; font.weight: Font.DemiBold; color: Kit.Tokens.secondary }
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    visible: !modelData.closable && reason !== ""
+                    Layout.maximumWidth: 220
+                    text: reason
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignRight
+                    font.family: Kit.Tokens.family; font.pixelSize: 13
+                    color: Kit.Tokens.tertiary
+                }
                 Text {
                     textFormat: Text.PlainText
                     visible: outcome !== ""
@@ -263,7 +287,7 @@ Item {
                 }
                 T.Button {
                     id: closeButton
-                    visible: outcome === ""
+                    visible: modelData.closable && outcome === ""
                     enabled: view.store.acting === ""
                     text: i18n("Close")
                     Accessible.name: i18n("Close %1", modelData.name)
@@ -336,6 +360,201 @@ Item {
             text: i18n("Kept in ~/.local/state/novrin-memory-guard, up to 20 MB.")
             font.family: Kit.Tokens.family; font.pixelSize: 13
             color: Kit.Tokens.tertiary
+        }
+    }
+
+    // A quiet outlined button for the settings rows (-, +, Remove, Unmute).
+    component SoftButton: T.Button {
+        id: soft
+        implicitHeight: 32
+        implicitWidth: Math.max(36, softLabel.implicitWidth + 24)
+        Accessible.name: text
+        background: Rectangle {
+            radius: 10
+            color: Qt.rgba(1, 1, 1, soft.hovered && soft.enabled ? 0.10 : 0.05)
+            opacity: soft.enabled ? 1 : 0.4
+            border.width: soft.visualFocus ? 2 : 1
+            border.color: soft.visualFocus ? Kit.Tokens.focus : Qt.rgba(1, 1, 1, 0.18)
+        }
+        contentItem: Text {
+            id: softLabel
+            textFormat: Text.PlainText
+            text: soft.text
+            opacity: soft.enabled ? 1 : 0.5
+            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+            font.family: Kit.Tokens.family; font.pixelSize: 14; font.weight: Font.DemiBold
+            color: Kit.Tokens.text
+        }
+    }
+    // A switch row: the label, then a teal switch. It shows the settings as last printed; a click
+    // asks the command (checkable: false, so the binding stays).
+    component SwitchRow: T.Switch {
+        id: sw
+        Layout.fillWidth: true
+        checkable: false
+        Accessible.name: text
+        implicitHeight: Math.max(40, swLabel.implicitHeight + 12)
+        indicator: Rectangle {
+            x: sw.width - width; anchors.verticalCenter: parent.verticalCenter
+            width: 44; height: 24; radius: 12
+            opacity: sw.enabled ? 1 : 0.5
+            color: sw.checked ? Kit.Tokens.teal : Qt.rgba(1, 1, 1, 0.16)
+            border.width: sw.visualFocus ? 2 : 0
+            border.color: Kit.Tokens.focus
+            Rectangle {
+                x: sw.checked ? parent.width - width - 3 : 3; anchors.verticalCenter: parent.verticalCenter
+                width: 18; height: 18; radius: 9
+                color: "#ffffff"
+                Behavior on x { NumberAnimation { duration: 150 * Kit.Tokens.motion } }
+            }
+        }
+        contentItem: Text {
+            id: swLabel
+            textFormat: Text.PlainText
+            text: sw.text
+            rightPadding: 60
+            wrapMode: Text.WordWrap
+            verticalAlignment: Text.AlignVCenter
+            font.family: Kit.Tokens.family; font.pixelSize: 15
+            color: Kit.Tokens.text
+        }
+    }
+
+    Kit.Sheet {
+        id: settingsSheet
+        anchors.fill: parent
+        sheetWidth: 600
+        title: i18n("Settings")
+        Flickable {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: Math.min(contentHeight, 440)
+            contentHeight: settingsColumn.implicitHeight
+            clip: true
+            ColumnLayout {
+                id: settingsColumn
+                width: parent.width
+                spacing: 6
+                SwitchRow {
+                    text: i18n("Pause background work when memory gets short")
+                    checked: view.store.settings.pauseBackground !== false
+                    enabled: !view.store.settingsBusy
+                    onClicked: view.store.setPauseBackground(!checked)
+                }
+                SwitchRow {
+                    text: i18n("Warn me when memory is nearly full")
+                    checked: view.store.settings.warnLow !== false
+                    enabled: !view.store.settingsBusy
+                    onClicked: view.store.setWarnLow(!checked)
+                }
+
+                Text { textFormat: Text.PlainText; Layout.topMargin: 14; text: i18n("Budgets"); font.family: Kit.Tokens.family; font.pixelSize: 17; font.weight: Font.DemiBold; color: Kit.Tokens.text }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: i18n("Memory Guard tells you when an app uses more than its budget. It never closes the app for it.")
+                    wrapMode: Text.WordWrap
+                    font.family: Kit.Tokens.family; font.pixelSize: 13; lineHeight: 1.3
+                    color: Kit.Tokens.secondary
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    visible: view.budgetRows.length === 0
+                    text: i18n("No apps to show right now.")
+                    font.family: Kit.Tokens.family; font.pixelSize: 14
+                    color: Kit.Tokens.tertiary
+                }
+                Repeater {
+                    model: view.budgetRows
+                    delegate: RowLayout {
+                        required property var modelData
+                        readonly property bool allowed: Logic.settingsId(modelData.id)
+                        readonly property string lower: Logic.budgetStep(modelData.budget, modelData.bytes, -1)
+                        readonly property string raise: Logic.budgetStep(modelData.budget, modelData.bytes, 1)
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 52
+                        spacing: 8
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight; font.family: Kit.Tokens.family; font.pixelSize: 15; color: Kit.Tokens.text }
+                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: Logic.budgetLine(modelData); elide: Text.ElideRight; font.family: Kit.Tokens.family; font.pixelSize: 13; color: Kit.Tokens.secondary }
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            visible: !allowed
+                            text: i18n("Budgets aren't available for this app.")
+                            font.family: Kit.Tokens.family; font.pixelSize: 13
+                            color: Kit.Tokens.tertiary
+                        }
+                        SoftButton {
+                            visible: allowed
+                            text: "−"
+                            Accessible.name: i18n("Lower the budget for %1", modelData.name)
+                            enabled: !view.store.settingsBusy && lower !== ""
+                            onClicked: view.store.setBudget(modelData.id, lower)
+                        }
+                        SoftButton {
+                            visible: allowed
+                            text: "+"
+                            Accessible.name: i18n("Raise the budget for %1", modelData.name)
+                            enabled: !view.store.settingsBusy && raise !== ""
+                            onClicked: view.store.setBudget(modelData.id, raise)
+                        }
+                        SoftButton {
+                            text: i18n("Remove")
+                            Accessible.name: i18n("Remove the budget for %1", modelData.name)
+                            visible: allowed && modelData.budget !== null
+                            enabled: !view.store.settingsBusy
+                            onClicked: view.store.setBudget(modelData.id, "off")
+                        }
+                    }
+                }
+
+                Text { textFormat: Text.PlainText; Layout.topMargin: 14; text: i18n("Muted"); font.family: Kit.Tokens.family; font.pixelSize: 17; font.weight: Font.DemiBold; color: Kit.Tokens.text }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: i18n("No growing-app or budget warnings for these apps.")
+                    wrapMode: Text.WordWrap
+                    font.family: Kit.Tokens.family; font.pixelSize: 13
+                    color: Kit.Tokens.secondary
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    visible: view.mutedRows.length === 0
+                    text: i18n("No muted apps.")
+                    font.family: Kit.Tokens.family; font.pixelSize: 14
+                    color: Kit.Tokens.tertiary
+                }
+                Repeater {
+                    model: view.mutedRows
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 44
+                        spacing: 8
+                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight; font.family: Kit.Tokens.family; font.pixelSize: 15; color: Kit.Tokens.text }
+                        SoftButton {
+                            text: i18n("Unmute")
+                            visible: Logic.settingsId(modelData.id)
+                            Accessible.name: i18n("Unmute %1", modelData.name)
+                            enabled: !view.store.settingsBusy
+                            onClicked: view.store.unmute(modelData.id)
+                        }
+                    }
+                }
+            }
+        }
+        Text {  // a failed change, the way the Background tile shows its error
+            textFormat: Text.PlainText
+            visible: view.store.settingsError !== ""
+            Layout.fillWidth: true
+            Layout.topMargin: 8
+            text: view.store.settingsError
+            wrapMode: Text.WordWrap
+            font.family: Kit.Tokens.family; font.pixelSize: 14
+            color: Logic.toneColor("attention")
         }
     }
 }

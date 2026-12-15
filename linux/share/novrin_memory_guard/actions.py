@@ -15,6 +15,9 @@ def close(group_id, via=None):
     group = next((g for g in units.groups(all_units) if g["id"] == group_id), None)
     if group is None:
         return 1, {"ok": False, "error": "No app with that name is running."}
+    if group["reason"] == "terminal":
+        return 1, {"ok": False, "error": f"{group['name']} cannot be closed from Memory Guard: closing a terminal "
+                                         "ends everything running in it."}
     if not group["closable"]:
         return 1, {"ok": False, "error": f"{group['name']} cannot be closed from Memory Guard."}
     if not units.stop(group["units"]):
@@ -65,23 +68,28 @@ def pause(by="user", reason="", skip=(), now=None):
     return frozen, failed
 
 
-def resume(which=lambda unit, entry: True, why="", orphans=False, wait=True):
+def resume(which=lambda unit, entry: True, why="", orphans=False, wait=True, failed=None):
     """Thaws the paused.json entries `which` selects; with `orphans`, also any pausable job that is
     frozen but has no entry at all (left by a crash). Entries for units Memory Guard does not pause
     are dropped unthawed. Returns the thawed unit names. With wait=False it raises BlockingIOError
-    when the lock is held (a pause or resume is under way)."""
+    when the lock is held (a pause or resume is under way). Units whose thaw left them frozen are
+    appended to `failed` when a list is given (their records stay in paused.json)."""
+    failed = [] if failed is None else failed
     with state.locked(wait):
         paused = state.load_paused()
         before = dict(paused)
         ignored = sorted(u for u in paused if u not in units.PAUSABLE)
         for u in ignored:
             paused.pop(u)
-        done = [u for u, e in sorted(paused.items()) if which(u, e) and units.thaw(u)]
-        left = []
+        done, left = [], []
+        for u, e in sorted(paused.items()):
+            if which(u, e):
+                (done if units.thaw(u) else failed).append(u)
         if orphans:
             all_units = units.walk()
-            left = [name for name in sorted(units.PAUSABLE) if name not in paused
-                    and units.is_frozen(units.find(all_units, name)) and units.thaw(name)]
+            for name in sorted(units.PAUSABLE):
+                if name not in paused and units.is_frozen(units.find(all_units, name)):
+                    (left if units.thaw(name) else failed).append(name)
         for u in done:
             paused.pop(u, None)
         if paused != before:

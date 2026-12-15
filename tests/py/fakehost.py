@@ -171,6 +171,7 @@ class FakeHost:
             "NOVRIN_MG_PODMAN": os.path.join(self.bin, "podman"),
             "NOVRIN_MG_JOURNALCTL": os.path.join(self.bin, "journalctl"),
             "XDG_STATE_HOME": self.state, "XDG_DATA_HOME": self.p("data"), "XDG_DATA_DIRS": self.p("data2"),
+            "XDG_CONFIG_HOME": self.p("config"),
             "MG_FAKE_CTL": self.ctl, "PATH": self.bin + os.pathsep + os.environ.get("PATH", ""),
         }
 

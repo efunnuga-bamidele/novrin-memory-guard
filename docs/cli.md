@@ -3,8 +3,11 @@
 The window (Plasma widget) and the watchdog share this contract. Every command prints JSON on
 stdout (one object, or JSON lines for `check`) and exits 0 on success, 1 on a refused or failed
 action (still printing `{"ok": false, "error": "<plain sentence>"}`), 2 on a usage error (the
-error is the line `Use: novrin-memory-guard status | check [--pace MS] | close <id> | pause |
-resume | log [--days N]`).
+error is the line `Use: novrin-memory-guard status [--brief] | check [--pace MS] | close <id> |
+pause | resume | log [--days N] | settings [pause on|off | warn on|off | mute <id> | unmute <id> |
+budget <id> <GB>|off]`). A state folder that cannot be written (an `OSError` from any command) prints
+`{"ok": false, "error": "Memory Guard could not write its state folder."}` and exits 1, never a Python
+traceback.
 Sizes in JSON are bytes (integers); pressure values are numbers 0–100; times are ISO 8601 with
 offset (local time, whole seconds).
 
@@ -27,7 +30,8 @@ anonymous.
 
 Both scripts find the package next to themselves first (`../share` from the repo checkout), then
 `/usr/share/novrin-memory-guard`. Python 3.12 or later, standard library only. The package
-modules are `cli`, `report`, `units`, `readers`, `actions`, `state`, `daemon`, `env` and `fmt`.
+modules are `cli`, `report`, `units`, `readers`, `actions`, `state`, `settings`, `growth`, `daemon`,
+`env` and `fmt`.
 
 State: `${XDG_STATE_HOME:-~/.local/state}/novrin-memory-guard/` holds
 - `log.jsonl` (rotated to `log.1.jsonl` at 10 MB),
@@ -35,7 +39,10 @@ State: `${XDG_STATE_HOME:-~/.local/state}/novrin-memory-guard/` holds
   or the user froze, and when),
 - `daemon.json` (the watchdog's heartbeat: `pid`, `since`, `heartbeat`, `triggers`),
 - `cpu.json` (CPU samples used to tell "idle" from "running"; see `status`),
+- `growth.json` (each group's size once a minute for 35 minutes; see the watchdog),
 - `.lock` (serialises changes to `paused.json` between the watchdog and the command).
+
+Settings: `${XDG_CONFIG_HOME:-~/.config}/novrin-memory-guard/settings.json` (see `settings`).
 
 Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (default `/sys`),
 `NOVRIN_MG_CGROUP` (default `/sys/fs/cgroup/user.slice/user-$UID.slice`), `NOVRIN_MG_SYSTEMCTL`
@@ -47,7 +54,7 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
 
 ```json
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "time": "2026-12-14T19:20:00+00:00",
   "level": "ok",
   "memory": {"total": 16000000000, "available": 3600000000, "used": 12400000000},
@@ -55,7 +62,8 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
   "pressure": {"some": {"avg10": 4.1, "avg60": 2.0, "avg300": 0.9}, "full": {"avg10": 1.2, "avg60": 0.5, "avg300": 0.2}},
   "groups": [
     {"id": "com.google.Chrome", "name": "Google Chrome", "kind": "app", "bytes": 4100000000,
-     "units": ["app-com.google.Chrome-4756.scope", "app-com.google.Chrome-58741.scope"], "closable": true}
+     "units": ["app-com.google.Chrome-4756.scope", "app-com.google.Chrome-58741.scope"], "closable": true,
+     "reason": null, "budget": 4294967296, "over": false}
   ],
   "groupCount": 38,
   "background": [
@@ -63,7 +71,9 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
   ],
   "oomd": {"active": true, "pressureLimit": 50.0, "pressureDurationSec": 10, "swapLimit": 90.0},
   "guard": {"running": true, "since": "2026-12-14T08:00:00+00:00", "triggers": "armed"},
-  "history": {"days": 7, "warnings": 1, "pauses": 2, "slowdowns": 1, "oomdKills": 0}
+  "history": {"days": 7, "warnings": 1, "pauses": 2, "slowdowns": 1, "oomdKills": 0},
+  "settings": {"pauseBackground": true, "warnLow": true, "muted": [], "budgets": {"com.google.Chrome": 4294967296}},
+  "overBudget": []
 }
 ```
 
@@ -80,7 +90,15 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
 - `closable` is true only for launched apps: `kind` `app`, that is `app-<id>-<n>.scope` and
   `app-<id>@<x>.service` in `app.slice`. Plain services in `app.slice`, anything in a session
   scope, and containers are listed but `closable` is false. Containers hold the user's terminal
-  and Claude Code sessions, so they are never closable and never pausable.
+  and Claude Code sessions, so they are never closable and never pausable. Terminals are not
+  closable either: an app whose .desktop entry (the one that gave its name) has `TerminalEmulator`
+  in `Categories` of its `[Desktop Entry]` section (Konsole, kitty, Ptyxis, foot, Alacritty,
+  WezTerm, GNOME Terminal) keeps `kind` `app` with `closable` false.
+- `reason`: why a group is not closable: `terminal`, `container` or `service` (any other group that
+  is not a launched app); `null` when `closable` is true.
+- `budget`: the group's budget from settings (bytes) or `null`; `over`: true when `budget` is set
+  and `bytes` > `budget`. `overBudget`: the ids of all groups over budget (not only the 10 listed),
+  largest first. `settings`: the cleaned settings (see `settings`).
 - The short app name (used in "Close Chrome" and "Chrome, 4.1 GB"): for an app, the word of its
   name that matches the last part of its id ("Google Chrome" for `com.google.Chrome` gives
   "Chrome"; a name that is just the id gives the last part of the id); otherwise the first word
@@ -97,13 +115,24 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
   `user@$UID.service` cgroup. Those three are `null` when `oomctl` fails. `active` is from
   `systemctl is-active systemd-oomd`, `null` when systemctl could not answer.
 - `guard.running`: `systemctl --user is-active novrin-memory-guard.service`, `null` when
-  systemctl could not answer. `guard.since` is when the watchdog started (`null` unless
+  systemctl could not answer. It is asked once per `status`: the pause cap check below and the
+  object share the answer. `guard.since` is when the watchdog started (`null` unless
   running). `guard.triggers` is `"armed"` only when the guard is not known to be stopped and
   `daemon.json` says `armed` with a heartbeat at most 150 s old; otherwise `"off"`.
 - `history`: counted from the log over 7 days. `warnings` = warning notifications,
   `pauses` = pause actions, `slowdowns` = times the logged level went to `high` from something
   else; `oomdKills` from `journalctl -u systemd-oomd --since -7d` lines that say Killed, `null`
   when unreadable.
+
+### `status --brief`
+
+The tray polls it every 30 s: `{"version", "time", "level", "memory", "pressure", "overBudget",
+"guard": {"running"}}` only, as above. It reads the groups only when a budget is set, and then only
+sizes the budgeted ids for `overBudget` (same ids and order as `status`): no `podman` call for
+container names, and a .desktop lookup only for an app whose id could resolve to a budgeted id. It
+reads no background jobs, oomd or history, and makes one `systemctl` call (the
+`is-active` for `guard.running`). Like `status` it first thaws expired pauses; that adds a `thaw`
+call only when a pause has expired.
 
 ## `check [--pace MS]`
 
@@ -134,6 +163,7 @@ whole numbers; a value that could not be read is "unknown"):
   high → "Pressure is high", attention, "Very tight".
 - apps: one step per group, top 4 (label = name, value = size). Tile: result "Chrome, 4.1 GB"
   (the short app name), sub "Biggest of 38 apps" ("Biggest of 1 app"); tone attention and chip
+  "Over budget" when any group is over its budget (`overBudget` not empty), else attention and
   "Large" when the top group holds over 30% of total memory, else ok and "Normal". With no
   groups: "No apps found", "Nothing to measure", ok, "Normal".
 - background: one step per installed pausable unit (label = name, value = state word: "running",
@@ -169,9 +199,10 @@ whole numbers; a value that could not be read is "unknown"):
 ## `close <group-id>`
 
 Stops every unit of that group (`systemctl --user stop`): the app is asked to quit (SIGTERM).
-Refused (exit 1) for unknown ids ("No app with that name is running.") and for anything not
-`closable` ("<name> cannot be closed from Memory Guard."), and when systemctl fails ("<name> did
-not close."). Prints `{"ok": true, "closed": "Google Chrome", "freed": 4100000000}` (`freed` =
+Refused (exit 1) for unknown ids ("No app with that name is running."), for terminals ("Konsole
+cannot be closed from Memory Guard: closing a terminal ends everything running in it."), for anything
+else not `closable` ("<name> cannot be closed from Memory Guard."), and when systemctl fails ("<name>
+did not close."). Prints `{"ok": true, "closed": "Google Chrome", "freed": 4100000000}` (`freed` =
 its memory before). Logged as an action: "Closed Google Chrome, freeing 3.8 GB." (the watchdog's
 notification button adds "from the notification").
 
@@ -185,7 +216,9 @@ user's), and any pausable unit that is frozen with no entry there (left by a cra
 naming any other unit are dropped without a thaw and logged as ignored. Prints
 `{"ok": true, "paused": [...]}` / `{"ok": true, "resumed": [...]}` (unit names). `pause` exits 1
 with `ok: false` when systemd could not be asked ("Could not ask systemd about the background jobs.") or a freeze failed
-("Could not pause file indexing."; `paused` still lists what was frozen). Logged.
+("Could not pause file indexing."; `paused` still lists what was frozen). `resume` exits 1 with
+`{"ok": false, "resumed": [...], "error": "Could not resume file indexing."}` when a unit it tried to
+thaw is still frozen (the others are still thawed, and its record stays in `paused.json`). Logged.
 `status` and `pause` first thaw any user pause older than 2 hours (and, when the watchdog is not
 running, any guard pause older than 30 minutes), so an expired pause ends even with the watchdog down. This is best effort: while a pause or resume
 is under way it is skipped (the next `status` tries again), and a state directory that cannot be
@@ -202,6 +235,24 @@ and by kind of action: `units` and `by` (pause: `by` is `guard` or `user`), `uni
 empty `units` and `ignored` when `paused.json` named a unit Memory Guard does not pause), `group`,
 `units` and `freed` (close).
 
+## `settings`
+
+Changes the settings file (see "Settings" under 1.1.0 below).
+
+- `settings` prints `{"ok": true, "settings": {…}}` (the cleaned settings).
+- `settings pause on|off` (`pauseBackground`), `settings warn on|off` (`warnLow`), `settings mute
+  <id>`, `settings unmute <id>`, `settings budget <id> <GB>` (a number with at most one decimal,
+  0.25–1024, e.g. `4` or `4.5`; stored as round(GB × 2^30) bytes), `settings budget <id> off`:
+  change one field, save, print the same object.
+- Logged as an action `settings` with a plain sentence: "Turned on pausing background work." /
+  "Turned off …", "Turned on warnings when memory is nearly full." / "Turned off …", "Muted
+  warnings for Google Chrome.", "Unmuted warnings for Google Chrome.", "Set a 4.0 GB budget for
+  Google Chrome.", "Removed the budget for Google Chrome.", naming the app by its current group name
+  when it is running, else by its id. A log that cannot be written does not undo a saved change.
+- An id that fails `settings.ID_RE`, a GB value that is malformed or out of range, or any other
+  argument is a usage error (exit 2, nothing changes). A save that fails prints `{"ok": false,
+  "error": "Could not save Memory Guard's settings."}`, exit 1.
+
 ## The watchdog (`novrin-memory-guard-daemon`)
 
 - Registers PSI triggers on `/proc/pressure/memory`: mild `some 150000 2000000`, high
@@ -211,6 +262,11 @@ empty `units` and `ignored` when `paused.json` named a unit Memory Guard does no
 - Level: `high` when some avg10 ≥ 25 or full avg10 ≥ 10 or available < 5% of total; `mild`
   when some avg10 ≥ 7.5 or available < 10%; else `ok`. A fired trigger counts as at least that
   level.
+- Settings (`settings.json`, read on every snapshot and trigger): with `pauseBackground` off the
+  watchdog pauses nothing (it still warns) and on its next snapshot thaws what it had paused
+  ("Resumed file indexing. Pausing background work was turned off."); user pauses still work. With
+  `warnLow` off there is no "Memory is running low" notification. Muted app ids get no growing-app or
+  budget notification and are not offered as the low-memory Close.
 - mild (or high): freeze the pausable units that are running or idle, `by: "guard"`. Pausable:
   `kde-baloo.service`, `novrin-shield-scan.service`, `novrin-shield-realtime.service`, and
   nothing else. Containers (`libpod-*.scope`) are never paused; neither is anything else in
@@ -219,20 +275,60 @@ empty `units` and `ignored` when `paused.json` named a unit Memory Guard does no
 - high: one notification at most every 10 min (`notify-send --app-name="Memory Guard"
   --icon=org.novrin.memoryguard --action=close="Close <short name>" --action=open="Open Memory
   Guard" --wait`, run without blocking the loop): title "Memory is running low", body "Biggest
-  now: <top 3 with sizes>. Background work is paused." The Close button is offered for the biggest
-  closable group only, and is left out when none is closable; it runs the `close` path for that
-  group. Open runs `plasmawindowed org.novrin.memoryguard`.
+  now: <top 3 with sizes>. Background work is paused." (the last sentence is left out when
+  `pauseBackground` is off). The Close button is offered for the biggest closable group that is not
+  muted only, and is left out when there is none; it runs the `close` path for that group (which
+  checks again that it is closable). Open runs `plasmawindowed org.novrin.memoryguard`. Every
+  notification below goes the same way: `notify-send --wait` run without blocking the loop, the
+  body HTML-escaped, one thread waiting for the answer.
+- Growth: on each 60 s snapshot the watchdog records every listed group's bytes in `growth.json`
+  (state folder): `{"samples": [{"time": "<iso>", "groups": {"<id>": <bytes>, …}}, …]}`, keeping 35
+  minutes, written with `write_json` (compact: no indent or spaces) at most once a minute. `grew` for a group = bytes now − bytes in
+  the oldest sample that is at least 30 minutes old and contains the group; `null` if there is none,
+  when the group is missing from the newest sample, or when the newest sample is over 150 s old (no
+  watchdog). Samples survive a restart.
+- Growing-app warning (each 60 s snapshot): an app (`kind` `app`) whose `grew` ≥ 1.5 GB, whose bytes
+  now ≥ 2 GB, that did not shrink by more than 256 MB between any two samples in the window (from
+  the sample `grew` is measured from to now), and is not muted. At most one per app per 2 hours
+  (kept in memory). Title "<Name> keeps growing", body "<Name> grew <x.x> GB in 30 minutes and now
+  uses <y.y> GB. Closing and reopening it gives the memory back." Buttons: `close` "Close <short>"
+  (only when closable), `mute` "Don't warn about <short>" (runs `settings.mute`, which like
+  `settings mute` changes the file under `settings.lock`; offered only for an id `settings.ID_RE` accepts, logged as action `settings`: "Muted warnings for <Name> from the notification."),
+  `open` "Open Memory Guard". Logged as action `growing` with `group`, `bytes`, `grew`.
+- Budgets (each 60 s snapshot): a group over its budget that is not muted gets one notification,
+  then none until it falls under 90% of its budget (re-armed; a group that is not running counts as
+  0 bytes) and not more than once per 30 minutes per group. Title "<Name> is over its budget", body
+  "<Name> uses <x.x> GB, over the <y.y> GB budget you set." Buttons close (when closable), mute,
+  open, as above. Logged as action `budget` with `group`, `bytes`, `budget`. Nothing is throttled
+  or closed: a budget only warns.
+- When systemd-oomd closes an app (each 60 s snapshot): the watchdog reads new systemd-oomd lines
+  (`journalctl -u systemd-oomd -o json --no-pager -q --after-cursor <cursor>`; with no cursor yet,
+  `--since -2min`; the cursor of the last entry read is kept in `daemon.json` as `oomdCursor`, so a
+  restart reads on from there; if `journalctl` fails while reading on from a cursor, which it does for
+  a cursor it rejects, the cursor is cleared and the next snapshot starts again with `--since -2min`). For each `Killed <cgroup path> due to …` line whose path is below
+  this user's `/user.slice/user-<uid>.slice/user@<uid>.service/`: it names the group as `status`
+  would from the unit at the end of the path (an app scope or service gives the app's name, a
+  container its container name, else the unit name) and logs action `oomd` with `group` and `what`
+  ("systemd-oomd closed Google Chrome, to keep the desktop running."), timed at the entry's own
+  `__REALTIME_TIMESTAMP` (old kills too, such as those read after the guard was stopped for days).
+  The first 3 such lines of a snapshot that are under 2 minutes old are also notified: title "Memory ran out", body "To keep the desktop running, the system
+  closed <Name>. Unsaved work in it may be lost." (when the reason mentions swap: "… closed <Name>
+  because swap was nearly full. …"), button `open` only. Kills under other users or outside the
+  user manager are ignored. If the journal cannot be read, nothing happens (no error).
+  `history.oomdKills` is unchanged. Each snapshot runs `journalctl` once at most.
 - Thaw what the guard froze when memory has been calm for 60 s: on a snapshot, some avg10 under
   2% (or no PSI readable) and level `ok`, for a full minute (any trigger starts the wait again). Thaw anything the
   guard froze 30 min ago regardless (user pauses: 2 h), logging why. On start, thaw only what an
   earlier run of the guard left in `paused.json` (not the user's pauses) and any pausable unit
   frozen with no entry there. On SIGTERM/exit, thaw what the guard froze (the unit's
   `ExecStopPost` runs `novrin-memory-guard resume` as a backstop, and that thaws everything in `paused.json` and any frozen pausable unit with no entry).
-- Never kills, never stops a unit on its own, never changes oomd settings.
+- Never kills, never stops a unit on its own, never changes oomd settings. Growth and budgets only
+  warn; an app is closed only from a notification's Close button the user clicks.
 - Log: a snapshot line every 60 s and on a trigger (memory, swap, pressure, top 5 groups,
-  level; a trigger line only when the level changes, else at most one per level every 30 s), action lines for every freeze/thaw/notify/close. Trigger and action lines are
+  level; a trigger line only when the level changes, else at most one per level every 30 s), action lines for every freeze/thaw/notify/close and for
+  `growing`, `budget`, `oomd` and a mute from a notification (`settings`). Trigger and action lines are
   flushed and fsynced. Rotation at 10 MB.
-- Writes `daemon.json` (`pid`, `since`, `heartbeat`, `triggers`) on every snapshot, read by
+- Writes `daemon.json` (`pid`, `since`, `heartbeat`, `triggers`, `oomdCursor`) on every snapshot, read by
   `status` and so by `check`'s safety tile. On a clean stop it writes `triggers: "off"`.
 
 ### The user unit (`novrin-memory-guard.service`)
@@ -246,3 +342,51 @@ empty `units` and `ignored` when `paused.json` named a unit Memory Guard does no
   reclaim stall the ceiling causes as memory pressure and could kill the throttled cgroup.
 - `ManagedOOMPreference=avoid` asks systemd-oomd to pass over the guard when it picks a cgroup.
   It is a request: oomd may ignore it for cgroups the user owns, so the guard does not rely on it.
+
+## Settings, growth and the window (1.1.0)
+
+### Settings file (`linux/share/novrin_memory_guard/settings.py`)
+
+`${XDG_CONFIG_HOME:-~/.config}/novrin-memory-guard/settings.json`:
+`{"pauseBackground": true, "warnLow": true, "muted": ["<group id>"], "budgets": {"<group id>": <bytes>}}`.
+Defaults: both switches on, nothing muted, no budgets. `settings.load()` never fails: a missing or
+broken file or field means that field's default. Budgets are 0.25 GB to 1 TB; ids match
+`settings.ID_RE`. The command and the watchdog's "Don't warn about …" button (`settings.mute`) write
+the file: each read-modify-write holds `settings.lock` (flock, next to `settings.json`), and the write
+itself is atomic (`settings.save`). The mute button is offered only for an id `settings.ID_RE`
+accepts; `settings.mute` raises `ValueError` for any other.
+
+- `pauseBackground` off: the watchdog pauses nothing (it still warns), and on its next snapshot it
+  thaws what it had paused ("Resumed … Pausing background work was turned off."). User pauses
+  (`pause`) still work.
+- `warnLow` off: no "Memory is running low" notification. Growing-app, budget and oomd notices are
+  not affected (they have their own mute).
+- `muted`: no growing-app or budget notification for those app ids, and the low-memory notification
+  does not offer to close them. They still appear everywhere in the window.
+
+### `status` changes
+
+- Each group gains `"grew"` (bytes, can be negative: its growth over the last 30 minutes, from the
+  watchdog's samples; `null` with under 30 minutes of samples or no watchdog), `"budget"` (bytes or
+  `null`) and `"over"` (true when `budget` is set and `bytes` > `budget`). Budgets come from
+  settings; growth from `growth.json` (see the watchdog).
+
+### Window and tray
+
+- Tray (compact representation): `status --brief` every 30 s while the widget exists (including
+  when the window is closed; nothing else polls while closed). The tray icon gets an amber dot
+  (`Tokens` amber) when `level` is `mild` or `high` or `overBudget` is not empty;
+  `Plasmoid.status` becomes NeedsAttentionStatus then (so the tray shows it even when hidden),
+  ActiveStatus otherwise. Tooltip: main "Memory Guard", sub "<x.x> GB free · pressure <low|rising|
+  high>" plus "· <Name> over budget" (first one) when any.
+- Settings sheet: a fifth rail button (gear, after the log) opens a Sheet: two switches ("Pause
+  background work when memory gets short", "Warn me when memory is nearly full"), a "Budgets" list
+  (each of the current top apps of kind app, with its size, its budget or "No budget", and −/+
+  buttons in 0.5 GB steps from 0.5 GB, plus "Remove"; existing budgets for apps not running are
+  listed too), and a "Muted" list (each muted id/name with "Unmute"). Each change runs the
+  `settings` command and shows its error the way the Background tile does.
+- Top apps: the apps tile steps show "4.1 GB · +2.1 GB in 30 min" when `grew` ≥ 0.5 GB, and
+  "4.6 of 4.0 GB budget" when a budget is set; the Close sheet shows the same; terminals and
+  containers show their reason ("Terminal: closing it ends what runs in it") with no Close button.
+  The apps tile is attention with chip "Over budget" when any group is over budget (this wins over
+  "Large").

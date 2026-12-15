@@ -1,5 +1,6 @@
 """Readers for the kernel's memory facts and for systemd-oomd's settings."""
 
+import json
 import os
 import re
 
@@ -131,6 +132,55 @@ def oomd():
     else:
         out = parse_oomctl(r.stdout, os.getuid())
     return {"active": is_active([env.tool("systemctl"), "is-active", "systemd-oomd"]), **out}
+
+
+def oomd_entries(cursor):
+    """New systemd-oomd journal entries after `cursor` (the last 2 minutes without one):
+    ([(message, time in seconds or None)], cursor of the last entry read), or None when the journal
+    cannot be read. A failure while reading on from a cursor gives ([], None): the cursor may be one
+    journalctl rejects (a rotated or vacuumed journal), so the next look starts afresh."""
+    argv = [env.tool("journalctl"), "-u", "systemd-oomd", "-o", "json", "--no-pager", "-q"]
+    argv += ["--after-cursor", cursor] if cursor else ["--since", "-2min"]
+    r = env.run(argv, timeout=10)
+    if r is None:
+        return None
+    if r.returncode != 0:
+        return ([], None) if cursor else None
+    msgs = []
+    for line in r.stdout.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        if isinstance(e.get("__CURSOR"), str):
+            cursor = e["__CURSOR"]
+        msg = e.get("MESSAGE")
+        if isinstance(msg, list):  # journald sends non-UTF-8 messages as a byte array
+            try:
+                msg = bytes(msg).decode("utf-8", "replace")
+            except (TypeError, ValueError):
+                msg = None
+        if isinstance(msg, str):
+            at = e.get("__REALTIME_TIMESTAMP")  # microseconds since the epoch, as a string
+            at = int(at) / 1e6 if isinstance(at, str) and at.isdigit() else None
+            msgs.append((msg, at))
+    return msgs, cursor
+
+
+def parse_oomd_kill(message, uid):
+    """'Killed <cgroup> due to <reason>' for a cgroup under this user's user@<uid>.service:
+    (path below the user's slice, e.g. user@1000.service/app.slice/x.scope, True when the reason
+    names swap), else None."""
+    m = re.match(r"^Killed (\S+) due to (.*)$", (message or "").strip())
+    if not m:
+        return None
+    top = f"/user.slice/user-{uid}.slice/"
+    path = m.group(1).rstrip("/")
+    if not path.startswith(top + f"user@{uid}.service/"):
+        return None
+    return path[len(top):], "swap" in m.group(2).lower()
 
 
 def level(mem, psi):
