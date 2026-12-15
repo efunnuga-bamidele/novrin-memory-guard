@@ -194,6 +194,7 @@ PlasmoidItem {
         }
     }
     function readSettings() {
+        if (settingsBusy) return;  // a change's own answer clears busy and bumps the counter, not a read
         mg(["settings"], answer => root.settingsAnswer(answer, i18n("Could not read Memory Guard's settings.")));
     }
     function setPauseBackground(on) {

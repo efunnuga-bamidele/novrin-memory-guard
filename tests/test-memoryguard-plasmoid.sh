@@ -18,7 +18,7 @@ result() {  # result DESCRIPTION STATUS
 # node: evaluate contents/ui/logic.js (a QML .pragma library) and run the body on stdin with it as L;
 # the extra arguments are in args.
 LOGIC_HEAD='const src = require("fs").readFileSync(process.argv[1], "utf8").replace(/^\.pragma library$/m, "");
-const L = new Function(src + "; return { TILES, TONES, toneColor, mgLayout, doneLayout, parseLines, replay, gb, pressure, logRows, needsAttention, pressureWord, nameOf, traySub, appValue, reasonText, appSteps, budgetStep, budgetRows, budgetLine, mutedRows };")();
+const L = new Function(src + "; return { TILES, TONES, toneColor, mgLayout, doneLayout, parseLines, replay, gb, pressure, logRows, needsAttention, pressureWord, nameOf, traySub, appValue, reasonText, appSteps, settingsId, budgetStep, budgetRows, budgetLine, mutedRows };")();
 const args = process.argv.slice(2);'
 logic() { node -e "${LOGIC_HEAD}
 $(cat)" "${UI}/logic.js" "$@"; }
@@ -230,8 +230,9 @@ sys.exit(0 if ok else 1)
 PY
 result "emblems: memory, apps, background, swap, safety, history and the hero as SVG" $?
 
-! grep -qiE 'clipPath|clip-path|mask|filter' "${PLASMOID}"/contents/images/*
-result "emblems: no clipPath, clip-path, mask or filter (QtSvg ignores them)" $?
+ok=0
+if grep -qiE 'clipPath|clip-path|mask|filter' "${PLASMOID}"/contents/images/*; then ok=1; fi
+result "emblems: no clipPath, clip-path, mask or filter (QtSvg ignores them)" "${ok}"
 
 python3 - "${UI}/kit" <<'PY'
 import pathlib, sys
@@ -300,16 +301,18 @@ for want in 'Name=Memory Guard' 'GenericName=Memory watchdog' 'Exec=plasmawindow
 done
 result "desktop entry: Memory Guard, Memory watchdog, opens plasmawindowed org.novrin.memoryguard" "${ok}"
 
-! grep -qE 'on[A-Za-z]+Changed: *(\{ *)?if \(expanded\)' "${UI}/main.qml"
-result "onExpandedChanged reads root.expanded, not a bare expanded" $?
+ok=0
+if grep -qE 'on[A-Za-z]+Changed: *(\{ *)?if \(expanded\)' "${UI}/main.qml"; then ok=1; fi
+result "onExpandedChanged reads root.expanded, not a bare expanded" "${ok}"
 
 # GB is 2^30 bytes with one decimal (docs/cli.md).
 out="$(logic <<'JS'
 console.log(L.gb(4100000000) + "|" + L.gb(1073741824));
 JS
 )"
-[[ "${out}" == "3.8 GB|1.0 GB" ]]
-result "gb(): a GB is 2^30 bytes, one decimal (4100000000 -> 3.8 GB)" $?
+ok=0
+[[ "${out}" == "3.8 GB|1.0 GB" ]] || ok=1
+result "gb(): a GB is 2^30 bytes, one decimal (4100000000 -> 3.8 GB)" "${ok}"
 
 python3 - "${UI}/main.qml" <<'PY'
 import re, sys
@@ -381,6 +384,35 @@ bad.forEach(b => console.log("    " + b));
 process.exit(bad.length ? 1 : 0);
 JS
 result "budgets: -/+ in 0.5 GB steps from 0.5 GB sent with one decimal; top apps plus budgets of apps not running; muted names" $?
+
+logic <<'JS'
+const bad = [];
+for (const ok of ["claude", "a", "wine-Programs-Foo", "x.y_z@1+2-3", "A".repeat(200)]) if (!L.settingsId(ok)) bad.push("rejected " + ok);
+for (const no of ["wine-Programs-Foo Bar", "", "-x", ".x", "a;b", "it's", "A".repeat(201), "é"]) if (L.settingsId(no)) bad.push("accepted " + no);
+bad.forEach(b => console.log("    " + b));
+process.exit(bad.length ? 1 : 0);
+JS
+result "settingsId: the same rule as the settings file (ASCII start, up to 200 of A-Za-z0-9._@+-), spaces and quotes refused" $?
+
+grep -qF 'readonly property bool allowed: Logic.settingsId(modelData.id)' "${UI}/FullView.qml" && grep -qF "Budgets aren't available for this app." "${UI}/FullView.qml" \
+    && [[ "$(grep -cF 'visible: allowed' "${UI}/FullView.qml")" -ge 2 ]] && grep -qF 'visible: allowed && modelData.budget !== null' "${UI}/FullView.qml" \
+    && grep -qF 'visible: Logic.settingsId(modelData.id)' "${UI}/FullView.qml"
+result "settings sheet: -/+/Remove and Unmute only for ids the settings file accepts, else a muted note" $?
+
+logic <<'JS'
+const g = [{ id: "a", name: "Same", bytes: 2 * 1073741824 }, { id: "b", name: "Same", bytes: 5 * 1073741824 }, { id: "c", name: "Solo", bytes: 1073741824, budget: 2147483648 }];
+const bad = [], steps = [{ label: "Same", value: "x" }, { label: "Solo", value: "y" }, { label: "Same", id: "b", value: "z" }];
+const r = L.appSteps(steps, g);
+if (r[0].value !== "x") bad.push("duplicate name got " + r[0].value);
+if (!/of 2\.0 GB budget/.test(r[1].value)) bad.push("unique name lost: " + r[1].value);
+if (r[2].value !== "5.0 GB") bad.push("id match: " + r[2].value);
+bad.forEach(b => console.log("    " + b));
+process.exit(bad.length ? 1 : 0);
+JS
+result "appSteps: matched by id; by name only when one group has it, else no extra text" $?
+
+grep -A3 'function readSettings' "${UI}/main.qml" | grep -qF 'if (settingsBusy) return;'
+result "readSettings does not start while a change runs" $?
 
 # Settings commands: main.qml's own sq/run/mg and settings functions, run under node; the shell
 # command they build is run by bash against a stand-in that prints its arguments, so an id with
