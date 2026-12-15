@@ -86,9 +86,10 @@ def cpu_usage(u):
 # --- names -----------------------------------------------------------------------------------------
 
 def _desktop_fields(path):
-    """(Name=, Categories= list) of a .desktop file's [Desktop Entry] section. Spaces around "="
-    are allowed ("Name = Foo")."""
-    section, name, categories = None, None, []
+    """(Name=, Categories= list, hidden, program) of a .desktop file's [Desktop Entry] section:
+    hidden is NoDisplay=true or Hidden=true, program the file name of Exec='s first word. Spaces
+    around "=" are allowed ("Name = Foo")."""
+    section, name, categories, hidden, program = None, None, [], False, None
     for line in (env.read_text(path) or "").splitlines():
         line = line.strip()
         if line.startswith("["):
@@ -102,7 +103,74 @@ def _desktop_fields(path):
             name = value or None
         elif key == "Categories":
             categories = [c.strip() for c in value.split(";") if c.strip()]
-    return name, categories
+        elif key in ("NoDisplay", "Hidden") and value.lower() == "true":
+            hidden = True
+        elif key == "Exec" and program is None:
+            first = value.split()[0].strip('"') if value.split() else ""
+            program = os.path.basename(first) or None
+    return name, categories, hidden, program
+
+
+_VISIBLE = {}  # {"key": the folders' (path, mtime) list, "index": {(Name=, program): {file names}}}
+
+
+def _visible_index():
+    """{(Name=, program): {.desktop file names}} of the visible entries in all application folders,
+    read again only when a folder's mtime changes (an app installed or removed)."""
+    dirs = [os.path.join(x, "applications") for x in env.data_dirs()]
+    key = []
+    for d in dirs:
+        try:
+            key.append((d, os.stat(d).st_mtime_ns))
+        except OSError:
+            key.append((d, None))
+    if _VISIBLE.get("key") != key:
+        index = {}
+        for d, mtime in key:
+            if mtime is None:
+                continue
+            try:
+                files = sorted(os.listdir(d))
+            except OSError:
+                continue
+            for f in files:
+                if f.endswith(".desktop"):
+                    n, _, hid, prog = _desktop_fields(os.path.join(d, f))
+                    if n and prog and not hid:
+                        index.setdefault((n, prog), set()).add(f)
+        _VISIBLE.update(key=key, index=index)
+    return _VISIBLE["index"]
+
+
+def _visible_twin(path, name, program):
+    """The id of the one visible .desktop entry with the same Name= and the same program as the
+    hidden entry at `path`, else None. Chrome's package installs google-chrome.desktop
+    (NoDisplay=true) beside com.google.Chrome.desktop, and windows start under either id: one app,
+    so one row, one budget. A copy of the same file in another folder is not a twin."""
+    if not program:
+        return None
+    found = _visible_index().get((name, program), set()) - {os.path.basename(path)}
+    return found.pop()[:-8] if len(found) == 1 else None
+
+
+def _entry(gid, path):
+    """(id, Name=, is a terminal) for a matched .desktop file, or None when it has no Name=. A hidden
+    entry with one visible twin takes the twin's id."""
+    name, categories, hidden, program = _desktop_fields(path)
+    if not name:
+        return None
+    twin = _visible_twin(path, name, program) if hidden else None
+    return twin or gid, name, "TerminalEmulator" in categories
+
+
+def twin_of(app_id):
+    """The visible twin's id when `<app_id>.desktop` is a hidden entry that has one, else None."""
+    for d in [os.path.join(x, "applications") for x in env.data_dirs()]:
+        p = os.path.join(d, f"{app_id}.desktop")
+        if os.path.isfile(p):
+            name, _, hidden, program = _desktop_fields(p)
+            return _visible_twin(p, name, program) if hidden and name else None
+    return None
 
 
 def desktop_lookup(app_id):
@@ -113,9 +181,9 @@ def desktop_lookup(app_id):
     for d in dirs:
         p = os.path.join(d, f"{app_id}.desktop")
         if os.path.isfile(p):
-            name, categories = _desktop_fields(p)
-            if name:
-                return app_id, name, "TerminalEmulator" in categories
+            found = _entry(app_id, p)
+            if found:
+                return found
     want = app_id.lower()
     for d in dirs:
         try:
@@ -125,9 +193,9 @@ def desktop_lookup(app_id):
         for f in files:
             stem = f[:-8] if f.endswith(".desktop") else None
             if stem and (stem.lower() == want or stem.lower().endswith("." + want)):
-                name, categories = _desktop_fields(os.path.join(d, f))
-                if name:
-                    return stem, name, "TerminalEmulator" in categories
+                found = _entry(stem, os.path.join(d, f))
+                if found:
+                    return found
     for d in dirs:
         try:
             files = sorted(os.listdir(d))
@@ -135,9 +203,9 @@ def desktop_lookup(app_id):
             continue
         for f in files:
             if f.lower().endswith("-" + want + ".desktop"):
-                name, categories = _desktop_fields(os.path.join(d, f))
-                if name:
-                    return app_id, name, "TerminalEmulator" in categories
+                found = _entry(app_id, os.path.join(d, f))
+                if found:
+                    return found
     return None
 
 
@@ -226,7 +294,8 @@ def groups(units, cache=None):
 def sizes(units, wanted):
     """{group id: bytes} for the listed groups whose id is in `wanted`, as groups() would id them, but
     cheaply (`status --brief`): no container names, and a .desktop lookup only for an app whose id
-    could resolve to a wanted id (desktop_lookup returns the id itself, or a file stem that equals it
+    could resolve to a wanted id (desktop_lookup returns the id itself, a hidden entry's visible twin
+    (twin_of), or a file stem that equals it
     or ends in ".<id>", case-insensitively)."""
     wanted_lower = [w.lower() for w in wanted]
     ids = {}
@@ -241,7 +310,7 @@ def sizes(units, wanted):
             gid = ids[app_id]
         else:
             a = app_id.lower()
-            maybe = any(w == a or w.endswith("." + a) for w in wanted_lower)
+            maybe = any(w == a or w.endswith("." + a) for w in wanted_lower) or twin_of(app_id) in wanted
             gid = ids[app_id] = ((desktop_lookup(app_id) or (app_id,))[0] if maybe else app_id)
         if gid in wanted:
             out[gid] = out.get(gid, 0) + u.bytes

@@ -95,6 +95,38 @@ def _drain(fd):
         pass
 
 
+def fold_twins():
+    """Moves budgets and mutes kept under a hidden .desktop entry's id to its visible twin's (1.1.2:
+    google-chrome is now com.google.Chrome). A twin's own budget wins. Best effort: settings it
+    cannot write stay as they are, and nothing else depends on them."""
+    prefs = settings.load()
+    moves = {}
+    for gid in sorted(set(prefs["budgets"]) | set(prefs["muted"])):
+        twin = units.twin_of(gid)
+        if twin and settings.ID_RE.match(twin):
+            moves[gid] = twin
+    if not moves:
+        return
+
+    def fold(data):
+        budgets, muted = dict(data["budgets"]), set(data["muted"])
+        for old, new in moves.items():
+            if old in budgets:
+                budgets.setdefault(new, budgets.pop(old))
+            if old in muted:
+                muted.discard(old)
+                muted.add(new)
+        return {"budgets": budgets, "muted": sorted(muted)}
+
+    try:
+        settings.update(fold)
+    except OSError:
+        return
+    for old, new in moves.items():
+        name = (units.desktop_entry(new) or (new, new))[1]
+        state.action("settings", f"Joined {old} into {name}: one app, one budget.")
+
+
 class Guard:
     def __init__(self, clock=time.time, triggers="armed"):
         self.clock = clock
@@ -318,6 +350,7 @@ class Guard:
 
     def start(self):
         actions.resume(lambda u, e: e.get("by") == "guard", ", left paused by an earlier run", orphans=True)
+        fold_twins()
         self.heartbeat()
 
     def stop(self):
