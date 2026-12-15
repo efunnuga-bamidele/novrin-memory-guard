@@ -60,3 +60,16 @@ def save(data):
         os.fsync(f.fileno())
     os.replace(tmp, target)
     return data
+
+
+def change(**fields):
+    """Loads, applies `fields` (already valid values), saves and returns the new settings."""
+    data = load()
+    data.update(fields)
+    return save(data)
+
+
+def mute(group_id):
+    """Adds an app id to `muted` (the watchdog's "Don't warn about …" button and `settings mute`)."""
+    data = load()
+    return save({**data, "muted": sorted(set(data["muted"]) | {group_id})})
