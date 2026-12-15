@@ -3,8 +3,11 @@
 The window (Plasma widget) and the watchdog share this contract. Every command prints JSON on
 stdout (one object, or JSON lines for `check`) and exits 0 on success, 1 on a refused or failed
 action (still printing `{"ok": false, "error": "<plain sentence>"}`), 2 on a usage error (the
-error is the line `Use: novrin-memory-guard status | check [--pace MS] | close <id> | pause |
-resume | log [--days N]`).
+error is the line `Use: novrin-memory-guard status [--brief] | check [--pace MS] | close <id> |
+pause | resume | log [--days N] | settings [pause on|off | warn on|off | mute <id> | unmute <id> |
+budget <id> <GB>|off]`). A state folder that cannot be written (an `OSError` from any command) prints
+`{"ok": false, "error": "Memory Guard could not write its state folder."}` and exits 1, never a Python
+traceback.
 Sizes in JSON are bytes (integers); pressure values are numbers 0–100; times are ISO 8601 with
 offset (local time, whole seconds).
 
@@ -27,7 +30,8 @@ anonymous.
 
 Both scripts find the package next to themselves first (`../share` from the repo checkout), then
 `/usr/share/novrin-memory-guard`. Python 3.12 or later, standard library only. The package
-modules are `cli`, `report`, `units`, `readers`, `actions`, `state`, `daemon`, `env` and `fmt`.
+modules are `cli`, `report`, `units`, `readers`, `actions`, `state`, `settings`, `daemon`, `env` and
+`fmt`.
 
 State: `${XDG_STATE_HOME:-~/.local/state}/novrin-memory-guard/` holds
 - `log.jsonl` (rotated to `log.1.jsonl` at 10 MB),
@@ -55,7 +59,8 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
   "pressure": {"some": {"avg10": 4.1, "avg60": 2.0, "avg300": 0.9}, "full": {"avg10": 1.2, "avg60": 0.5, "avg300": 0.2}},
   "groups": [
     {"id": "com.google.Chrome", "name": "Google Chrome", "kind": "app", "bytes": 4100000000,
-     "units": ["app-com.google.Chrome-4756.scope", "app-com.google.Chrome-58741.scope"], "closable": true}
+     "units": ["app-com.google.Chrome-4756.scope", "app-com.google.Chrome-58741.scope"], "closable": true,
+     "reason": null, "budget": 4294967296, "over": false}
   ],
   "groupCount": 38,
   "background": [
@@ -63,7 +68,9 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
   ],
   "oomd": {"active": true, "pressureLimit": 50.0, "pressureDurationSec": 10, "swapLimit": 90.0},
   "guard": {"running": true, "since": "2026-12-14T08:00:00+00:00", "triggers": "armed"},
-  "history": {"days": 7, "warnings": 1, "pauses": 2, "slowdowns": 1, "oomdKills": 0}
+  "history": {"days": 7, "warnings": 1, "pauses": 2, "slowdowns": 1, "oomdKills": 0},
+  "settings": {"pauseBackground": true, "warnLow": true, "muted": [], "budgets": {"com.google.Chrome": 4294967296}},
+  "overBudget": []
 }
 ```
 
@@ -80,7 +87,15 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
 - `closable` is true only for launched apps: `kind` `app`, that is `app-<id>-<n>.scope` and
   `app-<id>@<x>.service` in `app.slice`. Plain services in `app.slice`, anything in a session
   scope, and containers are listed but `closable` is false. Containers hold the user's terminal
-  and Claude Code sessions, so they are never closable and never pausable.
+  and Claude Code sessions, so they are never closable and never pausable. Terminals are not
+  closable either: an app whose .desktop entry (the one that gave its name) has `TerminalEmulator`
+  in `Categories` of its `[Desktop Entry]` section (Konsole, kitty, Ptyxis, foot, Alacritty,
+  WezTerm, GNOME Terminal) keeps `kind` `app` with `closable` false.
+- `reason`: why a group is not closable: `terminal`, `container` or `service` (any other group that
+  is not a launched app); `null` when `closable` is true.
+- `budget`: the group's budget from settings (bytes) or `null`; `over`: true when `budget` is set
+  and `bytes` > `budget`. `overBudget`: the ids of all groups over budget (not only the 10 listed),
+  largest first. `settings`: the cleaned settings (see `settings`).
 - The short app name (used in "Close Chrome" and "Chrome, 4.1 GB"): for an app, the word of its
   name that matches the last part of its id ("Google Chrome" for `com.google.Chrome` gives
   "Chrome"; a name that is just the id gives the last part of the id); otherwise the first word
@@ -97,13 +112,22 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
   `user@$UID.service` cgroup. Those three are `null` when `oomctl` fails. `active` is from
   `systemctl is-active systemd-oomd`, `null` when systemctl could not answer.
 - `guard.running`: `systemctl --user is-active novrin-memory-guard.service`, `null` when
-  systemctl could not answer. `guard.since` is when the watchdog started (`null` unless
+  systemctl could not answer. It is asked once per `status`: the pause cap check below and the
+  object share the answer. `guard.since` is when the watchdog started (`null` unless
   running). `guard.triggers` is `"armed"` only when the guard is not known to be stopped and
   `daemon.json` says `armed` with a heartbeat at most 150 s old; otherwise `"off"`.
 - `history`: counted from the log over 7 days. `warnings` = warning notifications,
   `pauses` = pause actions, `slowdowns` = times the logged level went to `high` from something
   else; `oomdKills` from `journalctl -u systemd-oomd --since -7d` lines that say Killed, `null`
   when unreadable.
+
+### `status --brief`
+
+The tray polls it every 30 s: `{"version", "time", "level", "memory", "pressure", "overBudget",
+"guard": {"running"}}` only, as above. It reads the groups only when a budget is set (for
+`overBudget`), reads no background jobs, oomd or history, and makes one `systemctl` call (the
+`is-active` for `guard.running`). Like `status` it first thaws expired pauses; that adds a `thaw`
+call only when a pause has expired.
 
 ## `check [--pace MS]`
 
@@ -134,6 +158,7 @@ whole numbers; a value that could not be read is "unknown"):
   high → "Pressure is high", attention, "Very tight".
 - apps: one step per group, top 4 (label = name, value = size). Tile: result "Chrome, 4.1 GB"
   (the short app name), sub "Biggest of 38 apps" ("Biggest of 1 app"); tone attention and chip
+  "Over budget" when any group is over its budget (`overBudget` not empty), else attention and
   "Large" when the top group holds over 30% of total memory, else ok and "Normal". With no
   groups: "No apps found", "Nothing to measure", ok, "Normal".
 - background: one step per installed pausable unit (label = name, value = state word: "running",
@@ -169,9 +194,10 @@ whole numbers; a value that could not be read is "unknown"):
 ## `close <group-id>`
 
 Stops every unit of that group (`systemctl --user stop`): the app is asked to quit (SIGTERM).
-Refused (exit 1) for unknown ids ("No app with that name is running.") and for anything not
-`closable` ("<name> cannot be closed from Memory Guard."), and when systemctl fails ("<name> did
-not close."). Prints `{"ok": true, "closed": "Google Chrome", "freed": 4100000000}` (`freed` =
+Refused (exit 1) for unknown ids ("No app with that name is running."), for terminals ("Konsole
+cannot be closed from Memory Guard: closing a terminal ends everything running in it."), for anything
+else not `closable` ("<name> cannot be closed from Memory Guard."), and when systemctl fails ("<name>
+did not close."). Prints `{"ok": true, "closed": "Google Chrome", "freed": 4100000000}` (`freed` =
 its memory before). Logged as an action: "Closed Google Chrome, freeing 3.8 GB." (the watchdog's
 notification button adds "from the notification").
 
@@ -185,7 +211,9 @@ user's), and any pausable unit that is frozen with no entry there (left by a cra
 naming any other unit are dropped without a thaw and logged as ignored. Prints
 `{"ok": true, "paused": [...]}` / `{"ok": true, "resumed": [...]}` (unit names). `pause` exits 1
 with `ok: false` when systemd could not be asked ("Could not ask systemd about the background jobs.") or a freeze failed
-("Could not pause file indexing."; `paused` still lists what was frozen). Logged.
+("Could not pause file indexing."; `paused` still lists what was frozen). `resume` exits 1 with
+`{"ok": false, "resumed": [...], "error": "Could not resume file indexing."}` when a unit it tried to
+thaw is still frozen (the others are still thawed, and its record stays in `paused.json`). Logged.
 `status` and `pause` first thaw any user pause older than 2 hours (and, when the watchdog is not
 running, any guard pause older than 30 minutes), so an expired pause ends even with the watchdog down. This is best effort: while a pause or resume
 is under way it is skipped (the next `status` tries again), and a state directory that cannot be
@@ -201,6 +229,24 @@ top 5 groups as id, name and bytes, level; triggers also say which: `trigger` is
 and by kind of action: `units` and `by` (pause: `by` is `guard` or `user`), `units` (resume; an
 empty `units` and `ignored` when `paused.json` named a unit Memory Guard does not pause), `group`,
 `units` and `freed` (close).
+
+## `settings`
+
+Changes the settings file (see "Settings" under 1.1.0 below; only this command writes it).
+
+- `settings` prints `{"ok": true, "settings": {…}}` (the cleaned settings).
+- `settings pause on|off` (`pauseBackground`), `settings warn on|off` (`warnLow`), `settings mute
+  <id>`, `settings unmute <id>`, `settings budget <id> <GB>` (a number with at most one decimal,
+  0.25–1024, e.g. `4` or `4.5`; stored as round(GB × 2^30) bytes), `settings budget <id> off`:
+  change one field, save, print the same object.
+- Logged as an action `settings` with a plain sentence: "Turned on pausing background work." /
+  "Turned off …", "Turned on warnings when memory is nearly full." / "Turned off …", "Muted
+  warnings for Google Chrome.", "Unmuted warnings for Google Chrome.", "Set a 4.0 GB budget for
+  Google Chrome.", "Removed the budget for Google Chrome.", naming the app by its current group name
+  when it is running, else by its id. A log that cannot be written does not undo a saved change.
+- An id that fails `settings.ID_RE`, a GB value that is malformed or out of range, or any other
+  argument is a usage error (exit 2, nothing changes). A save that fails prints `{"ok": false,
+  "error": "Could not save Memory Guard's settings."}`, exit 1.
 
 ## The watchdog (`novrin-memory-guard-daemon`)
 
@@ -253,10 +299,6 @@ Version 1.1.0 adds settings, per-app budgets, a growing-app warning, an explanat
 closes an app, a pressure-aware tray icon, and stops offering terminals for closing. Where this
 section and the text above disagree, this section wins (builders fold it into the sections above).
 
-The usage line becomes `Use: novrin-memory-guard status [--brief] | check [--pace MS] | close <id> |
-pause | resume | log [--days N] | settings [pause on|off | warn on|off | mute <id> | unmute <id> |
-budget <id> <GB>|off]`.
-
 ### Settings (`linux/share/novrin_memory_guard/settings.py`, already written)
 
 `${XDG_CONFIG_HOME:-~/.config}/novrin-memory-guard/settings.json`:
@@ -273,43 +315,12 @@ broken file or field means that field's default. Budgets are 0.25 GB to 1 TB; id
 - `muted`: no growing-app or budget notification for those app ids, and the low-memory notification
   does not offer to close them. They still appear everywhere in the window.
 
-### `settings` command
-
-- `settings` prints `{"ok": true, "settings": {…}}` (the cleaned settings).
-- `settings pause on|off`, `settings warn on|off`, `settings mute <id>`, `settings unmute <id>`,
-  `settings budget <id> <GB>` (a number with at most one decimal, 0.25–1024, e.g. `4` or `4.5`;
-  stored as round(GB × 2^30) bytes), `settings budget <id> off`: change one field, save, print the
-  same object. Logged as an action `settings` with a plain sentence ("Set a 4.0 GB budget for Google
-  Chrome.", "Turned off pausing background work.", "Muted warnings for Google Chrome."), naming the
-  app by its current group name when it is running, else by its id.
-- An id that fails `settings.ID_RE` or a GB value out of range is a usage error (exit 2). A save that
-  fails prints `{"ok": false, "error": "Could not save Memory Guard's settings."}`, exit 1.
-
 ### `status` changes
 
 - Each group gains `"grew"` (bytes, can be negative: its growth over the last 30 minutes, from the
   watchdog's samples; `null` with under 30 minutes of samples or no watchdog), `"budget"` (bytes or
   `null`) and `"over"` (true when `budget` is set and `bytes` > `budget`). Budgets come from
   settings; growth from `growth.json` (below).
-- Top-level `"settings"` (the cleaned settings object) and `"overBudget"` (ids of listed groups that
-  are over budget, any of all groups, not only the top 10).
-- `status --brief` prints only `{"version", "time", "level", "memory", "pressure", "overBudget",
-  "guard": {"running"}}`, reading no groups other than what overBudget needs, and makes one
-  `systemctl` call at most. The tray uses it every 30 s.
-- `guard_running()` is asked once per `status` (it is asked twice today).
-- Terminals are not closable: a group whose .desktop entry has `TerminalEmulator` in `Categories`
-  (e.g. Konsole, kitty, Ptyxis, foot, Alacritty, WezTerm, GNOME Terminal) has `closable: false` and
-  `"kind": "app"`, and `"reason": "terminal"`; `close` refuses it ("Konsole cannot be closed from
-  Memory Guard: closing a terminal ends everything running in it."). Every non-closable group gets
-  a `reason`: `terminal`, `container`, `service`; closable ones `null`.
-
-### Review leftovers
-
-- `resume` exits 1 with `{"ok": false, "resumed": [...], "error": "Could not resume file
-  indexing."}` when a unit it tried to thaw is still frozen (the others are still thawed).
-- `cli.main` catches `OSError` from any command and prints `{"ok": false, "error": "Memory Guard
-  could not write its state folder."}` (exit 1) instead of a Python traceback.
-- A test pins that `status` applies the 30-minute guard cap only when the watchdog is not running.
 
 ### Growth (`growth.json` in the state folder)
 
