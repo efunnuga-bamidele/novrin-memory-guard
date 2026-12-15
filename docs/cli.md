@@ -246,3 +246,124 @@ empty `units` and `ignored` when `paused.json` named a unit Memory Guard does no
   reclaim stall the ceiling causes as memory pressure and could kill the throttled cgroup.
 - `ManagedOOMPreference=avoid` asks systemd-oomd to pass over the guard when it picks a cgroup.
   It is a request: oomd may ignore it for cgroups the user owns, so the guard does not rely on it.
+
+## 1.1.0 additions
+
+Version 1.1.0 adds settings, per-app budgets, a growing-app warning, an explanation when systemd-oomd
+closes an app, a pressure-aware tray icon, and stops offering terminals for closing. Where this
+section and the text above disagree, this section wins (builders fold it into the sections above).
+
+The usage line becomes `Use: novrin-memory-guard status [--brief] | check [--pace MS] | close <id> |
+pause | resume | log [--days N] | settings [pause on|off | warn on|off | mute <id> | unmute <id> |
+budget <id> <GB>|off]`.
+
+### Settings (`linux/share/novrin_memory_guard/settings.py`, already written)
+
+`${XDG_CONFIG_HOME:-~/.config}/novrin-memory-guard/settings.json`:
+`{"pauseBackground": true, "warnLow": true, "muted": ["<group id>"], "budgets": {"<group id>": <bytes>}}`.
+Defaults: both switches on, nothing muted, no budgets. `settings.load()` never fails: a missing or
+broken file or field means that field's default. Budgets are 0.25 GB to 1 TB; ids match
+`settings.ID_RE`. Only the command writes the file (`settings.save`, atomic).
+
+- `pauseBackground` off: the watchdog pauses nothing (it still warns), and on its next snapshot it
+  thaws what it had paused ("Resumed … Pausing background work was turned off."). User pauses
+  (`pause`) still work.
+- `warnLow` off: no "Memory is running low" notification. Growing-app, budget and oomd notices are
+  not affected (they have their own mute).
+- `muted`: no growing-app or budget notification for those app ids, and the low-memory notification
+  does not offer to close them. They still appear everywhere in the window.
+
+### `settings` command
+
+- `settings` prints `{"ok": true, "settings": {…}}` (the cleaned settings).
+- `settings pause on|off`, `settings warn on|off`, `settings mute <id>`, `settings unmute <id>`,
+  `settings budget <id> <GB>` (a number with at most one decimal, 0.25–1024, e.g. `4` or `4.5`;
+  stored as round(GB × 2^30) bytes), `settings budget <id> off`: change one field, save, print the
+  same object. Logged as an action `settings` with a plain sentence ("Set a 4.0 GB budget for Google
+  Chrome.", "Turned off pausing background work.", "Muted warnings for Google Chrome."), naming the
+  app by its current group name when it is running, else by its id.
+- An id that fails `settings.ID_RE` or a GB value out of range is a usage error (exit 2). A save that
+  fails prints `{"ok": false, "error": "Could not save Memory Guard's settings."}`, exit 1.
+
+### `status` changes
+
+- Each group gains `"grew"` (bytes, can be negative: its growth over the last 30 minutes, from the
+  watchdog's samples; `null` with under 30 minutes of samples or no watchdog), `"budget"` (bytes or
+  `null`) and `"over"` (true when `budget` is set and `bytes` > `budget`). Budgets come from
+  settings; growth from `growth.json` (below).
+- Top-level `"settings"` (the cleaned settings object) and `"overBudget"` (ids of listed groups that
+  are over budget, any of all groups, not only the top 10).
+- `status --brief` prints only `{"version", "time", "level", "memory", "pressure", "overBudget",
+  "guard": {"running"}}`, reading no groups other than what overBudget needs, and makes one
+  `systemctl` call at most. The tray uses it every 30 s.
+- `guard_running()` is asked once per `status` (it is asked twice today).
+- Terminals are not closable: a group whose .desktop entry has `TerminalEmulator` in `Categories`
+  (e.g. Konsole, kitty, Ptyxis, foot, Alacritty, WezTerm, GNOME Terminal) has `closable: false` and
+  `"kind": "app"`, and `"reason": "terminal"`; `close` refuses it ("Konsole cannot be closed from
+  Memory Guard: closing a terminal ends everything running in it."). Every non-closable group gets
+  a `reason`: `terminal`, `container`, `service`; closable ones `null`.
+
+### Review leftovers
+
+- `resume` exits 1 with `{"ok": false, "resumed": [...], "error": "Could not resume file
+  indexing."}` when a unit it tried to thaw is still frozen (the others are still thawed).
+- `cli.main` catches `OSError` from any command and prints `{"ok": false, "error": "Memory Guard
+  could not write its state folder."}` (exit 1) instead of a Python traceback.
+- A test pins that `status` applies the 30-minute guard cap only when the watchdog is not running.
+
+### Growth (`growth.json` in the state folder)
+
+The watchdog records every listed group's bytes on each 60 s snapshot: `{"samples": [{"time":
+"<iso>", "groups": {"<id>": <bytes>, …}}, …]}`, keeping 35 minutes, written with `write_json` (no
+fsync needed beyond what write_json does; at most once a minute). `grew` for a group = bytes now −
+bytes in the oldest sample that is at least 30 minutes old and contains the group; `null` if there
+is none. A group missing from the newest sample has no `grew`.
+
+Growing-app warning (watchdog, on each snapshot): an app (`kind` `app`) whose `grew` ≥ 1.5 GB, whose
+bytes now ≥ 2 GB, and that did not shrink by more than 256 MB between any two samples in the window,
+and is not muted. At most one per app per 2 hours (kept in memory). Notification title
+"<Name> keeps growing", body "<Name> grew <x.x> GB in 30 minutes and now uses <y.y> GB. Closing and
+reopening it gives the memory back." Actions: `close` "Close <short>" (only when closable), `mute`
+"Don't warn about <short>" (runs the same code as `settings mute`), `open` "Open Memory Guard".
+Logged as action `growing` with `group`, `bytes`, `grew`.
+
+### Budgets (watchdog)
+
+On each snapshot, an app over its budget that is not muted gets one notification, then none until it
+falls under 90% of its budget (re-armed) and not more than once per 30 minutes per app. Title
+"<Name> is over its budget", body "<Name> uses <x.x> GB, over the <y.y> GB budget you set." Actions:
+close (when closable), mute, open, as above. Logged as action `budget`. Nothing is throttled or
+closed: a budget only warns.
+
+### When systemd-oomd closes an app (watchdog)
+
+On each snapshot the watchdog reads new systemd-oomd lines (`journalctl -u systemd-oomd -o json
+--no-pager -q --after-cursor <cursor>`; first run: `--since -2min`; the cursor of the last entry read
+is kept in `daemon.json` as `oomdCursor`). For each `Killed <cgroup path> due to …` line whose path
+is under this user's `user@<uid>.service`: name the group as `status` would from the unit at the end
+of the path (an `app-<id>-<n>.scope` gives the app's name; a container its container name; else the
+unit name), and notify: title "Memory ran out", body "To keep the desktop running, the system closed
+<Name>. Unsaved work in it may be lost." (a line with `swap` in the reason: "… closed <Name> because
+swap was nearly full. …"). One notification per line, at most 3 per snapshot. Action `open`.
+Logged as action `oomd` with `group`, `what`. If the journal cannot be read, nothing happens (no
+error). `history.oomdKills` is unchanged.
+
+### Window and tray
+
+- Tray (compact representation): `status --brief` every 30 s while the widget exists (including
+  when the window is closed; nothing else polls while closed). The tray icon gets an amber dot
+  (`Tokens` amber) when `level` is `mild` or `high` or `overBudget` is not empty;
+  `Plasmoid.status` becomes NeedsAttentionStatus then (so the tray shows it even when hidden),
+  ActiveStatus otherwise. Tooltip: main "Memory Guard", sub "<x.x> GB free · pressure <low|rising|
+  high>" plus "· <Name> over budget" (first one) when any.
+- Settings sheet: a fifth rail button (gear, after the log) opens a Sheet: two switches ("Pause
+  background work when memory gets short", "Warn me when memory is nearly full"), a "Budgets" list
+  (each of the current top apps of kind app, with its size, its budget or "No budget", and −/+
+  buttons in 0.5 GB steps from 0.5 GB, plus "Remove"; existing budgets for apps not running are
+  listed too), and a "Muted" list (each muted id/name with "Unmute"). Each change runs the
+  `settings` command and shows its error the way the Background tile does.
+- Top apps: the apps tile steps show "4.1 GB · +2.1 GB in 30 min" when `grew` ≥ 0.5 GB, and
+  "4.6 of 4.0 GB budget" when a budget is set; the Close sheet shows the same; terminals and
+  containers show their reason ("Terminal: closing it ends what runs in it") with no Close button.
+  The apps tile is attention with chip "Over budget" when any group is over budget (this wins over
+  "Large").
