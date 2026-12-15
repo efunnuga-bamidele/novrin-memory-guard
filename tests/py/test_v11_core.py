@@ -126,7 +126,7 @@ class Budgets(HostCase):
         self.assertEqual((tile["tone"], tile["chip"]), ("attention", "Large"))
         settings.save({"budgets": {"aevora-chat": settings.MIN_BUDGET}})
         tile = [e for e in report.check_events(report.status()) if e.get("tile") == "apps" and e["event"] == "tile"][0]
-        self.assertEqual((tile["result"], tile["tone"], tile["chip"]), ("firefox, 6.0 GB", "attention", "Over budget"))
+        self.assertEqual((tile["result"], tile["tone"], tile["chip"]), ("Firefox, 6.0 GB", "attention", "Over budget"))
 
 
 class Brief(HostCase):

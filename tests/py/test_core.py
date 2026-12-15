@@ -76,6 +76,13 @@ class Close(HostCase):
         self.assertEqual(len(self.host.verb_calls("stop")[0]), 2)
 
 
+    def test_close_of_a_tiny_app_says_under_a_tenth_of_a_gb(self):
+        self.host.add_unit(f"{MANAGER}/app.slice/app-org.kde.kdeconnect.daemon-9.scope", 0.004)
+        self.assertEqual(actions.close("org.kde.kdeconnect.daemon")[0], 0)
+        whats = [e["what"] for e in state.read_log(1) if e.get("action") == "close"]
+        self.assertEqual(whats, ["Closed Daemon, freeing under 0.1 GB."])
+
+
 class Check(HostCase):
     def test_check_runs(self):
         self.host.real_pc()

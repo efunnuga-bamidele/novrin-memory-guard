@@ -83,6 +83,9 @@ done
 %{plasmoiddir}
 
 %changelog
+* Tue Dec 15 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.1.1-1
+- Apps with no menu entry get a readable name; closing a tiny app no longer says 0.0 GB
+
 * Tue Dec 15 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.1.0-1
 - Settings, per-app budgets, growing-app warning, oomd explanations, tray status; terminals not closable
 

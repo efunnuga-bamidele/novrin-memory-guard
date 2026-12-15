@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+- An app with no menu entry is named after the last part of its id: Chromium's web-app windows
+  (`org.chromium.Chromium`) show as "Chromium" instead of the raw id.
+- Closing a very small app says "freeing under 0.1 GB" instead of "freeing 0.0 GB".
+
 ## 1.1.0
 
 - Settings in the window (gear button) and the `settings` command: pause background work on or

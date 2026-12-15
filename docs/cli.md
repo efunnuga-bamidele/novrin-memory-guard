@@ -54,7 +54,7 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
 
 ```json
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "time": "2026-12-14T19:20:00+00:00",
   "level": "ok",
   "memory": {"total": 16000000000, "available": 3600000000, "used": 12400000000},
@@ -83,7 +83,8 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
 - `groups`: the user's cgroups by `memory.current`, largest first, at most 10; `groupCount` is
   how many there are in all. App scopes and services under `app.slice` are merged by app id
   (`app-<id>-<n>.scope`, `app-<id>@<x>.service`, `\x2d` unescaped, a leading `flatpak-` or
-  `gnome-` dropped); `name` from the app's .desktop `Name=`, else the id. Containers
+  `gnome-` dropped); `name` from the app's .desktop `Name=`; with no .desktop entry, the last part of a dotted id with a
+  capital first letter (`org.chromium.Chromium` gives "Chromium", `org.kde.konsole` "Konsole"), else the id. Containers
   (`libpod-<hash>.scope`) have `kind` `container` and `name` from `podman inspect`
   (`"<name> (container)"`), else `"Container <hash12>"`. Anything else is `kind` `service` and
   is named after its unit. `session.slice`, `init.scope` and the guard itself are never listed.
@@ -203,7 +204,8 @@ Refused (exit 1) for unknown ids ("No app with that name is running."), for term
 cannot be closed from Memory Guard: closing a terminal ends everything running in it."), for anything
 else not `closable` ("<name> cannot be closed from Memory Guard."), and when systemctl fails ("<name>
 did not close."). Prints `{"ok": true, "closed": "Google Chrome", "freed": 4100000000}` (`freed` =
-its memory before). Logged as an action: "Closed Google Chrome, freeing 3.8 GB." (the watchdog's
+its memory before). Logged as an action: "Closed Google Chrome, freeing 3.8 GB." (a group under 0.05 GB: "freeing under
+0.1 GB") (the watchdog's
 notification button adds "from the notification").
 
 ## `pause` / `resume`

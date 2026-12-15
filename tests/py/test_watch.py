@@ -278,7 +278,7 @@ class Oomd(WatchCase):
         self.guard.on_tick()
         bodies = sorted(n[1] for n in self.notes())  # each notification runs on its own, in any order
         self.assertEqual(bodies, sorted([
-            "To keep the desktop running, the system closed org.kde.konsole because swap was nearly full. "
+            "To keep the desktop running, the system closed Konsole because swap was nearly full. "
             "Unsaved work in it may be lost.",
             "To keep the desktop running, the system closed android-build (container). Unsaved work in it may be lost.",
             "To keep the desktop running, the system closed Dolphin. Unsaved work in it may be lost."]))

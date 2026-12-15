@@ -51,7 +51,7 @@ class Apps(TileCase):
 
     def test_large(self):
         self.host.add_unit(f"{MANAGER}/app.slice/app-org.mozilla.firefox-77.scope", 6.0)
-        self.assertEqual(self.tile("apps"), ("firefox, 6.0 GB", "Biggest of 10 apps", "attention", "Large"))
+        self.assertEqual(self.tile("apps"), ("Firefox, 6.0 GB", "Biggest of 10 apps", "attention", "Large"))
 
 
 class Background(TileCase):

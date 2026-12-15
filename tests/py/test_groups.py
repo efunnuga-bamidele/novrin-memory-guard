@@ -38,9 +38,14 @@ class Names(HostCase):
         self.host.desktop("com.google.Chrome", "Google Chrome", where="flatpak")
         self.assertEqual(by_id()["com.google.Chrome"]["name"], "Google Chrome")
 
-    def test_unknown_app_keeps_its_id(self):
-        self.host.add_unit(f"{MANAGER}/app.slice/app-org.example.Nothing-12.scope", 0.1)
-        self.assertEqual(by_id()["org.example.Nothing"]["name"], "org.example.Nothing")
+    def test_unknown_app_keeps_its_id_and_is_named_after_its_last_part(self):
+        # 1.1.1: Chromium's web-app windows (org.chromium.Chromium) have no .desktop entry.
+        self.host.add_unit(f"{MANAGER}/app.slice/app-org.chromium.Chromium-115089.scope", 1.9)
+        self.host.add_unit(f"{MANAGER}/app.slice/app-drivesync\\x2dagent-77.scope", 0.5)
+        groups = by_id()
+        self.assertEqual(groups["org.chromium.Chromium"]["name"], "Chromium")
+        self.assertEqual(units.short_name(groups["org.chromium.Chromium"]), "Chromium")
+        self.assertEqual(groups["drivesync-agent"]["name"], "drivesync-agent")
 
 
 class Containers(HostCase):
