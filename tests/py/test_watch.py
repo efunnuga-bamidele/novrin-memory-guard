@@ -167,6 +167,25 @@ class Growth(WatchCase):
         self.assertIn("Muted warnings for Google Chrome from the notification.", self.whats())
         self.assertEqual(self.host.verb_calls("stop"), [])
 
+    def test_id_settings_cannot_keep_gets_no_mute_button(self):
+        wine = "wine-Programs-Foo Bar"  # a Wine shortcut: the space fails settings.ID_RE
+        self.host.add_unit(f"{MANAGER}/app.slice/app-wine\\x2dPrograms\\x2dFoo\\x20Bar-77.scope", 3.6)
+        state.write_json("growth.json", {"samples": [
+            {"time": state.now_iso(self.clock.t - ago * 60), "groups": {wine: int(gb * GIB)}}
+            for ago, gb in [(31, 2.0), (1, 3.5)]]})
+        self.host.write("ctl/notify.json", json.dumps({"reply": "mute"}))
+        daemon.Guard(clock=self.clock).on_tick()
+        settle()
+        [argv] = self.host.calls("notify-send")
+        self.assertEqual(argv[-2], f"{wine} keeps growing")
+        self.assertFalse([a for a in argv if a.startswith("--action=mute")])
+        self.assertIn("--action=close=Close wine-Programs-Foo Bar", argv)
+        self.assertEqual(settings.load()["muted"], [])
+        self.assertEqual([w for w in self.whats() if w.startswith("Muted")], [])
+        with self.assertRaises(ValueError):
+            settings.mute(wine)
+        self.assertEqual(settings.load()["muted"], [])
+
 
 class Budgets(WatchCase):
     def test_once_per_crossing_rearmed_under_90_percent(self):

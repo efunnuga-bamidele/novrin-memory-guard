@@ -235,7 +235,7 @@ empty `units` and `ignored` when `paused.json` named a unit Memory Guard does no
 
 ## `settings`
 
-Changes the settings file (see "Settings" under 1.1.0 below; only this command writes it).
+Changes the settings file (see "Settings" under 1.1.0 below).
 
 - `settings` prints `{"ok": true, "settings": {…}}` (the cleaned settings).
 - `settings pause on|off` (`pauseBackground`), `settings warn on|off` (`warnLow`), `settings mute
@@ -290,8 +290,8 @@ Changes the settings file (see "Settings" under 1.1.0 below; only this command w
   the sample `grew` is measured from to now), and is not muted. At most one per app per 2 hours
   (kept in memory). Title "<Name> keeps growing", body "<Name> grew <x.x> GB in 30 minutes and now
   uses <y.y> GB. Closing and reopening it gives the memory back." Buttons: `close` "Close <short>"
-  (only when closable), `mute` "Don't warn about <short>" (runs `settings.mute`, the same code as
-  `settings mute`, logged as action `settings`: "Muted warnings for <Name> from the notification."),
+  (only when closable), `mute` "Don't warn about <short>" (runs `settings.mute`, which like
+  `settings mute` changes the file under `settings.lock`; offered only for an id `settings.ID_RE` accepts, logged as action `settings`: "Muted warnings for <Name> from the notification."),
   `open` "Open Memory Guard". Logged as action `growing` with `group`, `bytes`, `grew`.
 - Budgets (each 60 s snapshot): a group over its budget that is not muted gets one notification,
   then none until it falls under 90% of its budget (re-armed; a group that is not running counts as
@@ -349,7 +349,10 @@ Changes the settings file (see "Settings" under 1.1.0 below; only this command w
 `{"pauseBackground": true, "warnLow": true, "muted": ["<group id>"], "budgets": {"<group id>": <bytes>}}`.
 Defaults: both switches on, nothing muted, no budgets. `settings.load()` never fails: a missing or
 broken file or field means that field's default. Budgets are 0.25 GB to 1 TB; ids match
-`settings.ID_RE`. Only the command writes the file (`settings.save`, atomic).
+`settings.ID_RE`. The command and the watchdog's "Don't warn about …" button (`settings.mute`) write
+the file: each read-modify-write holds `settings.lock` (flock, next to `settings.json`), and the write
+itself is atomic (`settings.save`). The mute button is offered only for an id `settings.ID_RE`
+accepts; `settings.mute` raises `ValueError` for any other.
 
 - `pauseBackground` off: the watchdog pauses nothing (it still warns), and on its next snapshot it
   thaws what it had paused ("Resumed … Pausing background work was turned off."). User pauses

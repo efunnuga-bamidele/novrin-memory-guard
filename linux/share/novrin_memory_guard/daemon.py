@@ -171,7 +171,9 @@ class Guard:
 
     def _send(self, title, body, group=None, mute=False):
         """One notification (notify-send --wait, not blocking the loop) and one thread for its answer.
-        Buttons: Close (only for a closable group), Don't warn (with `mute`), Open Memory Guard."""
+        Buttons: Close (only for a closable group), Don't warn (with `mute`, and only for an id
+        settings.ID_RE accepts: any other could not be kept in settings.json), Open Memory Guard."""
+        mute = bool(mute and group and settings.ID_RE.match(group["id"]))
         argv = [env.tool("notify-send"), "--app-name=Memory Guard", "--icon=org.novrin.memoryguard"]
         if group and group["closable"]:
             argv.append(f"--action=close=Close {units.short_name(group)}")
@@ -193,7 +195,7 @@ class Guard:
         elif choice[0] == "mute" and group and mute:
             try:
                 settings.mute(group["id"])
-            except OSError:
+            except (OSError, ValueError):
                 return
             state.action("settings", f"Muted warnings for {group['name']} from the notification.",
                          group=group["id"])

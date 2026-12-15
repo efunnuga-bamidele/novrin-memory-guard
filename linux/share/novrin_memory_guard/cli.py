@@ -47,8 +47,9 @@ def _app_id(text):
 
 
 def _settings_change(args):
-    """`settings` arguments -> (fields to change, log sentence, app id the sentence names as {app} or
-    None). ValueError on a usage error. [] -> (None, None, None): only print the settings."""
+    """`settings` arguments -> (settings -> fields to change, log sentence, app id the sentence names as
+    {app} or None). ValueError on a usage error. [] -> (None, None, None): only print the settings.
+    The first item is run by settings.update under the settings lock."""
     if not args:
         return None, None, None
     verb, rest = args[0], args[1:]
@@ -56,26 +57,27 @@ def _settings_change(args):
         on = _switch(rest[0])
         word = "on" if on else "off"
         if verb == "pause":
-            return {"pauseBackground": on}, f"Turned {word} pausing background work.", None
-        return {"warnLow": on}, f"Turned {word} warnings when memory is nearly full.", None
+            return lambda _: {"pauseBackground": on}, f"Turned {word} pausing background work.", None
+        return lambda _: {"warnLow": on}, f"Turned {word} warnings when memory is nearly full.", None
     if verb in ("mute", "unmute") and len(rest) == 1:
         gid = _app_id(rest[0])
-        muted = set(settings.load()["muted"])
-        muted = muted | {gid} if verb == "mute" else muted - {gid}
-        return {"muted": sorted(muted)}, ("Muted" if verb == "mute" else "Unmuted") + " warnings for {app}.", gid
+
+        def muted(data):
+            m = set(data["muted"])
+            return {"muted": sorted(m | {gid} if verb == "mute" else m - {gid})}
+        return muted, ("Muted" if verb == "mute" else "Unmuted") + " warnings for {app}.", gid
     if verb == "budget" and len(rest) == 2:
         gid = _app_id(rest[0])
-        budgets = dict(settings.load()["budgets"])
         if rest[1] == "off":
-            budgets.pop(gid, None)
-            return {"budgets": budgets}, "Removed the budget for {app}.", gid
+            return lambda data: {"budgets": {k: v for k, v in data["budgets"].items() if k != gid}}, \
+                "Removed the budget for {app}.", gid
         if not GB_RE.match(rest[1]):
             raise ValueError
         size = round(float(rest[1]) * fmt.GB)
         if not settings.MIN_BUDGET <= size <= settings.MAX_BUDGET:
             raise ValueError
-        budgets[gid] = size
-        return {"budgets": budgets}, f"Set a {fmt.size(size)} budget for {{app}}.", gid
+        return lambda data: {"budgets": {**data["budgets"], gid: size}}, \
+            f"Set a {fmt.size(size)} budget for {{app}}.", gid
     raise ValueError
 
 
@@ -88,7 +90,7 @@ def _settings(args):
         group = next((g for g in units.groups(units.walk()) if g["id"] == gid), None)
         sentence = sentence.format(app=group["name"] if group else gid)
     try:
-        new = settings.change(**fields)
+        new = settings.update(fields)
     except OSError:
         return 1, {"ok": False, "error": SAVE_FAILED}
     try:  # the settings are saved: a log that cannot be written does not undo that

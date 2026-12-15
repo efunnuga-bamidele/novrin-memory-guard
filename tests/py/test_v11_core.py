@@ -2,6 +2,7 @@
 failures, the state-folder error, and the guard cap only without the watchdog."""
 
 import os
+import threading
 import time
 from unittest import mock
 
@@ -73,6 +74,19 @@ class SettingsCommand(HostCase):
         self.assertEqual(settings_log(), [])
         self.assertEqual(run("settings", "budget", "x.y", "1024")[0], 0)
         self.assertEqual(run("settings", "budget", "x.y", "0.3")[0], 0)
+
+    def test_read_modify_write_waits_for_the_settings_lock(self):
+        done = threading.Event()
+        with settings.locked():  # another writer (the watchdog's mute button) is mid-change
+            t = threading.Thread(target=lambda: (run("settings", "budget", "com.google.Chrome", "4"), done.set()))
+            t.start()
+            self.assertFalse(done.wait(0.3))
+            settings.save({**settings.load(), "muted": ["org.kde.dolphin"]})
+        t.join(10)
+        self.assertEqual(settings.load()["muted"], ["org.kde.dolphin"])  # not lost to a stale read
+        self.assertEqual(settings.load()["budgets"], {"com.google.Chrome": 4 * GIB})
+        settings.mute("com.google.Chrome")
+        self.assertEqual(settings.load()["muted"], ["com.google.Chrome", "org.kde.dolphin"])
 
     def test_save_failure_exit_1(self):
         with mock.patch.object(settings, "save", side_effect=OSError(30, "Read-only file system")):
