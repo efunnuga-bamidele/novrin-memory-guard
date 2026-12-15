@@ -137,8 +137,9 @@ def log(entry, sync=False):
                 os.fsync(f.fileno())
 
 
-def action(kind, what, **extra):
-    log({"time": now_iso(), "kind": "action", "action": kind, "what": what, **extra}, sync=True)
+def action(kind, what, at=None, **extra):
+    """An action line, timed now or at `at` (seconds since the epoch) when it happened earlier."""
+    log({"time": now_iso(at), "kind": "action", "action": kind, "what": what, **extra}, sync=True)
 
 
 def read_log(days, now=None, limit=500):

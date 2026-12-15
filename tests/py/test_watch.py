@@ -213,9 +213,12 @@ class Budgets(WatchCase):
 
 
 class Oomd(WatchCase):
-    def journal(self, *messages, rc=0, start=0):
-        text = "".join(json.dumps({"__CURSOR": f"s=1;i={start + i}", "MESSAGE": m}) + "\n"
-                       for i, m in enumerate(messages))
+    def journal(self, *messages, rc=0, start=0, ago=None):
+        """journalctl -o json lines; `ago` gives each message's age in seconds (default: all 10 s old)."""
+        ago = ago or [10] * len(messages)
+        text = "".join(json.dumps({"__CURSOR": f"s=1;i={start + i}", "MESSAGE": m,
+                                   "__REALTIME_TIMESTAMP": str(int((self.clock.t - a) * 10 ** 6))}) + "\n"
+                       for i, (m, a) in enumerate(zip(messages, ago)))
         self.host.write("ctl/journal.json", json.dumps({"rc": rc, "text": text}))
 
     def journal_args(self):
@@ -270,6 +273,39 @@ class Oomd(WatchCase):
         os.remove(self.host.p("bin/journalctl"))
         self.guard.on_tick()
         self.assertEqual(self.notes(), [])
+
+
+    def test_old_kills_logged_at_their_own_time_only_new_ones_notified(self):
+        self.guard.oomd_cursor = "s=1;i=0"  # stopped for days: the first look reads every kill since then
+        self.journal(kill_line(f"{APP}/app-org.kde.dolphin@f308aa.service"),
+                     kill_line(f"{APP}/app-com.google.Chrome-4756.scope"),
+                     kill_line(f"{APP}/drivesync-agent.service"), ago=[3 * 86400, 2 * 86400, 30])
+        self.guard.on_tick()
+        self.assertEqual(self.notes(), [["Memory ran out", "To keep the desktop running, the system closed "
+                                         "drivesync-agent. Unsaved work in it may be lost."]])
+        times = {a["group"]: a["time"] for a in self.acts("oomd")}
+        self.assertEqual(times, {"org.kde.dolphin": state.now_iso(self.clock.t - 3 * 86400),
+                                 "com.google.Chrome": state.now_iso(self.clock.t - 2 * 86400),
+                                 "drivesync-agent.service": state.now_iso(self.clock.t - 30)})
+
+    def test_kill_two_minutes_old_not_notified(self):
+        self.journal(kill_line(f"{APP}/app-com.google.Chrome-4756.scope"), ago=[120])
+        self.guard.on_tick()
+        self.assertEqual(self.notes(), [])
+        self.assertEqual(len(self.acts("oomd")), 1)
+
+    def test_rejected_cursor_cleared_next_look_starts_afresh(self):
+        self.guard.oomd_cursor = "s=gone;i=9"
+        self.journal(rc=1)
+        self.guard.on_tick()
+        self.assertIsNone(state.load_daemon()["oomdCursor"])
+        self.journal(kill_line(f"{APP}/app-com.google.Chrome-4756.scope"))
+        self.guard.on_tick()
+        first, second = self.journal_args()
+        self.assertEqual(first[first.index("--after-cursor") + 1], "s=gone;i=9")
+        self.assertEqual(second[second.index("--since") + 1], "-2min")
+        self.assertEqual(len(self.notes()), 1)
+        self.assertEqual(state.load_daemon()["oomdCursor"], "s=1;i=0")
 
 
 class Cost(WatchCase):

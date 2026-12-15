@@ -302,12 +302,14 @@ Changes the settings file (see "Settings" under 1.1.0 below; only this command w
 - When systemd-oomd closes an app (each 60 s snapshot): the watchdog reads new systemd-oomd lines
   (`journalctl -u systemd-oomd -o json --no-pager -q --after-cursor <cursor>`; with no cursor yet,
   `--since -2min`; the cursor of the last entry read is kept in `daemon.json` as `oomdCursor`, so a
-  restart reads on from there). For each `Killed <cgroup path> due to …` line whose path is below
+  restart reads on from there; if `journalctl` fails while reading on from a cursor, which it does for
+  a cursor it rejects, the cursor is cleared and the next snapshot starts again with `--since -2min`). For each `Killed <cgroup path> due to …` line whose path is below
   this user's `/user.slice/user-<uid>.slice/user@<uid>.service/`: it names the group as `status`
   would from the unit at the end of the path (an app scope or service gives the app's name, a
   container its container name, else the unit name) and logs action `oomd` with `group` and `what`
-  ("systemd-oomd closed Google Chrome, to keep the desktop running."). The first 3 such lines of a
-  snapshot are also notified: title "Memory ran out", body "To keep the desktop running, the system
+  ("systemd-oomd closed Google Chrome, to keep the desktop running."), timed at the entry's own
+  `__REALTIME_TIMESTAMP` (old kills too, such as those read after the guard was stopped for days).
+  The first 3 such lines of a snapshot that are under 2 minutes old are also notified: title "Memory ran out", body "To keep the desktop running, the system
   closed <Name>. Unsaved work in it may be lost." (when the reason mentions swap: "… closed <Name>
   because swap was nearly full. …"), button `open` only. Kills under other users or outside the
   user manager are ignored. If the journal cannot be read, nothing happens (no error).

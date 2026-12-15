@@ -135,13 +135,17 @@ def oomd():
 
 
 def oomd_entries(cursor):
-    """New systemd-oomd journal messages after `cursor` (the last 2 minutes without one):
-    (messages, cursor of the last entry read), or None when the journal cannot be read."""
+    """New systemd-oomd journal entries after `cursor` (the last 2 minutes without one):
+    ([(message, time in seconds or None)], cursor of the last entry read), or None when the journal
+    cannot be read. A failure while reading on from a cursor gives ([], None): the cursor may be one
+    journalctl rejects (a rotated or vacuumed journal), so the next look starts afresh."""
     argv = [env.tool("journalctl"), "-u", "systemd-oomd", "-o", "json", "--no-pager", "-q"]
     argv += ["--after-cursor", cursor] if cursor else ["--since", "-2min"]
     r = env.run(argv, timeout=10)
-    if r is None or r.returncode != 0:
+    if r is None:
         return None
+    if r.returncode != 0:
+        return ([], None) if cursor else None
     msgs = []
     for line in r.stdout.splitlines():
         try:
@@ -159,7 +163,9 @@ def oomd_entries(cursor):
             except (TypeError, ValueError):
                 msg = None
         if isinstance(msg, str):
-            msgs.append(msg)
+            at = e.get("__REALTIME_TIMESTAMP")  # microseconds since the epoch, as a string
+            at = int(at) / 1e6 if isinstance(at, str) and at.isdigit() else None
+            msgs.append((msg, at))
     return msgs, cursor
 
 
