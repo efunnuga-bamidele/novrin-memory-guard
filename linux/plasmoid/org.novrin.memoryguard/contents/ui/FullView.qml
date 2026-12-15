@@ -468,6 +468,7 @@ Item {
                     model: view.budgetRows
                     delegate: RowLayout {
                         required property var modelData
+                        readonly property bool allowed: Logic.settingsId(modelData.id)
                         readonly property string lower: Logic.budgetStep(modelData.budget, modelData.bytes, -1)
                         readonly property string raise: Logic.budgetStep(modelData.budget, modelData.bytes, 1)
                         Layout.fillWidth: true
@@ -479,13 +480,22 @@ Item {
                             Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight; font.family: Kit.Tokens.family; font.pixelSize: 15; color: Kit.Tokens.text }
                             Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: Logic.budgetLine(modelData); elide: Text.ElideRight; font.family: Kit.Tokens.family; font.pixelSize: 13; color: Kit.Tokens.secondary }
                         }
+                        Text {
+                            textFormat: Text.PlainText
+                            visible: !allowed
+                            text: i18n("Budgets aren't available for this app.")
+                            font.family: Kit.Tokens.family; font.pixelSize: 13
+                            color: Kit.Tokens.tertiary
+                        }
                         SoftButton {
+                            visible: allowed
                             text: "−"
                             Accessible.name: i18n("Lower the budget for %1", modelData.name)
                             enabled: !view.store.settingsBusy && lower !== ""
                             onClicked: view.store.setBudget(modelData.id, lower)
                         }
                         SoftButton {
+                            visible: allowed
                             text: "+"
                             Accessible.name: i18n("Raise the budget for %1", modelData.name)
                             enabled: !view.store.settingsBusy && raise !== ""
@@ -494,7 +504,7 @@ Item {
                         SoftButton {
                             text: i18n("Remove")
                             Accessible.name: i18n("Remove the budget for %1", modelData.name)
-                            visible: modelData.budget !== null
+                            visible: allowed && modelData.budget !== null
                             enabled: !view.store.settingsBusy
                             onClicked: view.store.setBudget(modelData.id, "off")
                         }
@@ -527,6 +537,7 @@ Item {
                         Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight; font.family: Kit.Tokens.family; font.pixelSize: 15; color: Kit.Tokens.text }
                         SoftButton {
                             text: i18n("Unmute")
+                            visible: Logic.settingsId(modelData.id)
                             Accessible.name: i18n("Unmute %1", modelData.name)
                             enabled: !view.store.settingsBusy
                             onClicked: view.store.unmute(modelData.id)

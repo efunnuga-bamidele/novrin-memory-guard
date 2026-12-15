@@ -119,11 +119,22 @@ var REASONS = {
 function reasonText(g) { return g.closable ? "" : (REASONS[g.reason] || ""); }
 // The apps tile's steps (label = group name) with the size, budget and growth of that group.
 function appSteps(steps, groups) {
+    var all = groups || [];
     return (steps || []).map(function (s) {
-        var g = (groups || []).filter(function (x) { return x.name === s.label; })[0];
+        var g;
+        if (s.id !== undefined && s.id !== null) {
+            g = all.filter(function (x) { return x.id === s.id; })[0];
+        } else {
+            // The check's step events carry only the name: match it when exactly one group has it.
+            var named = all.filter(function (x) { return x.name === s.label; });
+            g = named.length === 1 ? named[0] : undefined;
+        }
         return g ? { label: s.label, value: appValue(g) } : s;
     });
 }
+
+// The settings file accepts budgets and mutes only for these ids (the Python side's settings.ID_RE).
+function settingsId(id) { return /^[A-Za-z0-9][A-Za-z0-9._@+-]{0,199}$/.test(String(id)); }
 
 // Budgets: 0.5 GB steps, at least 0.5 GB, at most 1024 GB. The next budget as the command takes
 // it (one decimal, "4.5"), or "" when there is none that way. Without a budget, + starts at the
