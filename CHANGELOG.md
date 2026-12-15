@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.2
+
+- An app installed under two ids is one app. Chrome's package adds a hidden `google-chrome` entry
+  beside `com.google.Chrome`, and windows start under either, so "Novrin Browser" showed as two rows
+  with two budgets. A hidden entry with exactly one visible entry of the same name and program now
+  takes that entry's id.
+- When the watchdog starts, budgets and mutes kept under the hidden id move to the visible one; if
+  that one already has a budget, its own budget is kept. After the upgrade this happens at the next
+  login (or restart of the watchdog).
+- Apps that share a launcher are never joined only because of it: for `flatpak run` the Flatpak app
+  id is compared, `env VAR=…` words are skipped, and lines started by snap, distrobox, sh and similar
+  launchers never match. A joined terminal stays a terminal (not offered for closing).
+
 ## 1.1.1
 
 - An app with no menu entry is named after the last part of its id: Chromium's web-app windows

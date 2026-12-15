@@ -54,7 +54,7 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
 
 ```json
 {
-  "version": "1.1.1",
+  "version": "1.1.2",
   "time": "2026-12-14T19:20:00+00:00",
   "level": "ok",
   "memory": {"total": 16000000000, "available": 3600000000, "used": 12400000000},
@@ -84,7 +84,14 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
   how many there are in all. App scopes and services under `app.slice` are merged by app id
   (`app-<id>-<n>.scope`, `app-<id>@<x>.service`, `\x2d` unescaped, a leading `flatpak-` or
   `gnome-` dropped); `name` from the app's .desktop `Name=`; with no .desktop entry, the last part of a dotted id with a
-  capital first letter (`org.chromium.Chromium` gives "Chromium", `org.kde.konsole` "Konsole"), else the id. Containers
+  capital first letter (`org.chromium.Chromium` gives "Chromium", `org.kde.konsole` "Konsole"), else the id. A hidden .desktop entry
+  (`NoDisplay=true` or `Hidden=true`) with exactly one visible entry of the same `Name=` and the same
+  program in `Exec=` (after `env` and its `VAR=value` words; for `flatpak run`, the Flatpak app id; a
+  line that starts with another launcher, such as snap, distrobox or sh, never matches) takes that
+  entry's id, and the visible entry's `Categories=` decide whether it is a terminal (1.1.2: Chrome's `google-chrome` joins `com.google.Chrome`, one row and one
+  budget); when the watchdog starts it moves budgets and mutes kept under the hidden id to the visible
+  one, keeping the visible one's own budget if it has one (a budget set under the hidden id later is
+  moved at the next start). Containers
   (`libpod-<hash>.scope`) have `kind` `container` and `name` from `podman inspect`
   (`"<name> (container)"`), else `"Container <hash12>"`. Anything else is `kind` `service` and
   is named after its unit. `session.slice`, `init.scope` and the guard itself are never listed.
