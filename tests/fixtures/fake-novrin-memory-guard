@@ -1,21 +1,36 @@
 #!/usr/bin/env bash
 # A stand-in for novrin-memory-guard (docs/cli.md) for the window's tests: fixed, contract-shaped
-# JSON for status, check [--pace MS], close ID, pause, resume and log [--days N].
+# JSON for status [--brief], check [--pace MS], close ID, pause, resume, log [--days N] and settings
+# [pause on|off | warn on|off | mute ID | unmute ID | budget ID GB|off] (1.1.0: each settings change
+# prints the fixed settings below with that one change).
 set -euo pipefail
 cmd="${1:-}"
 [[ $# -gt 0 ]] && shift
 case "${cmd}" in
 status)
+    if [[ "${1:-}" == "--brief" ]]; then
+        cat <<'JSON'
+{"version": "1.1.0", "time": "2026-12-14T19:20:00+00:00", "level": "ok",
+ "memory": {"total": 16000000000, "available": 3600000000, "used": 12400000000},
+ "pressure": {"some": {"avg10": 4.1, "avg60": 2.0, "avg300": 0.9}, "full": {"avg10": 1.2, "avg60": 0.5, "avg300": 0.2}},
+ "overBudget": ["claude"], "guard": {"running": true}}
+JSON
+        exit 0
+    fi
     cat <<'JSON'
-{"version": "1.0.0", "time": "2026-12-14T19:20:00+00:00", "level": "ok",
+{"version": "1.1.0", "time": "2026-12-14T19:20:00+00:00", "level": "ok",
  "memory": {"total": 16000000000, "available": 3600000000, "used": 12400000000},
  "swap": {"total": 8589934592, "used": 1288490188, "zram": {"original": 3900000000, "compressed": 1500000000}},
  "pressure": {"some": {"avg10": 4.1, "avg60": 2.0, "avg300": 0.9}, "full": {"avg10": 1.2, "avg60": 0.5, "avg300": 0.2}},
  "groups": [
-  {"id": "com.google.Chrome", "name": "Google Chrome", "kind": "app", "bytes": 4100000000, "units": ["app-com.google.Chrome-4756.scope"], "closable": true},
-  {"id": "claude", "name": "Claude", "kind": "app", "bytes": 3000000000, "units": ["app-claude-11.scope"], "closable": true},
-  {"id": "libpod-1a2b3c4d5e6f", "name": "android-dev (container)", "kind": "container", "bytes": 1500000000, "units": ["libpod-1a2b3c4d5e6f.scope"], "closable": false}
+  {"id": "com.google.Chrome", "name": "Google Chrome", "kind": "app", "bytes": 4100000000, "units": ["app-com.google.Chrome-4756.scope"], "closable": true, "reason": null, "grew": 2254857830, "budget": null, "over": false},
+  {"id": "claude", "name": "Claude", "kind": "app", "bytes": 3000000000, "units": ["app-claude-11.scope"], "closable": true, "reason": null, "grew": 104857600, "budget": 2684354560, "over": true},
+  {"id": "libpod-1a2b3c4d5e6f", "name": "android-dev (container)", "kind": "container", "bytes": 1500000000, "units": ["libpod-1a2b3c4d5e6f.scope"], "closable": false, "reason": "container", "grew": null, "budget": null, "over": false},
+  {"id": "org.kde.konsole", "name": "Konsole", "kind": "app", "bytes": 600000000, "units": ["app-org.kde.konsole-77.scope"], "closable": false, "reason": "terminal", "grew": null, "budget": null, "over": false},
+  {"id": "plasma-kwin_wayland.service", "name": "plasma-kwin_wayland.service", "kind": "service", "bytes": 300000000, "units": ["plasma-kwin_wayland.service"], "closable": false, "reason": "service", "grew": null, "budget": null, "over": false}
  ],
+ "settings": {"budgets": {"claude": 2684354560, "org.mozilla.firefox": 3221225472}, "muted": ["org.kde.konsole"], "pauseBackground": true, "warnLow": false},
+ "overBudget": ["claude"],
  "groupCount": 38,
  "background": [{"unit": "kde-baloo.service", "name": "File indexing", "state": "running", "pausedBy": null, "pausedSince": null}],
  "oomd": {"active": true, "pressureLimit": 50.0, "pressureDurationSec": 10, "swapLimit": 90.0},
@@ -81,5 +96,20 @@ log)
 ]}
 JSON
     ;;
-*) echo '{"ok": false, "error": "Usage: novrin-memory-guard status|check|close|pause|resume|log"}'; exit 2 ;;
+settings)
+    exec python3 -c '
+import json, sys
+s = {"budgets": {"claude": 2684354560, "org.mozilla.firefox": 3221225472}, "muted": ["org.kde.konsole"], "pauseBackground": True, "warnLow": False}
+a = sys.argv[1:]
+if a[:1] == ["pause"] and a[1:] in (["on"], ["off"]): s["pauseBackground"] = a[1] == "on"
+elif a[:1] == ["warn"] and a[1:] in (["on"], ["off"]): s["warnLow"] = a[1] == "on"
+elif a[:1] == ["mute"] and len(a) == 2: s["muted"] = sorted(set(s["muted"]) | {a[1]})
+elif a[:1] == ["unmute"] and len(a) == 2: s["muted"] = [m for m in s["muted"] if m != a[1]]
+elif a[:1] == ["budget"] and len(a) == 3 and a[2] == "off": s["budgets"].pop(a[1], None)
+elif a[:1] == ["budget"] and len(a) == 3: s["budgets"][a[1]] = round(float(a[2]) * 2 ** 30)
+elif a:
+    print(json.dumps({"ok": False, "error": "Use: novrin-memory-guard settings [...]"})); sys.exit(2)
+print(json.dumps({"ok": True, "settings": s}))
+' "$@" ;;
+*) echo '{"ok": false, "error": "Usage: novrin-memory-guard status|check|close|pause|resume|log|settings"}'; exit 2 ;;
 esac

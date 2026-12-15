@@ -79,3 +79,83 @@ function logRows(entries) {
                      : "Memory got tight" + (e.level ? " (level " + e.level + ")." : ".") };
         });
 }
+
+// --- 1.1.0: tray, growth, budgets, reasons, settings (docs/cli.md "1.1.0 additions") ---
+var GIB = 1073741824;
+var HALF_GIB = 536870912;
+
+// The tray: attention (amber dot, NeedsAttentionStatus) when memory is tight or an app is over
+// its budget. s is `status --brief` or `status`.
+function needsAttention(s) {
+    return !!s && (s.level === "mild" || s.level === "high" || (s.overBudget || []).length > 0);
+}
+function pressureWord(level) { return level === "high" ? "high" : level === "mild" ? "rising" : "low"; }
+// A group's name from the last full status (brief has no names), else its id.
+function nameOf(status, id) {
+    var g = ((status && status.groups) || []).filter(function (x) { return x.id === id; })[0];
+    return g ? String(g.name) : String(id);
+}
+// "3.4 GB free · pressure low", plus " · Claude over budget" for the first app over budget.
+function traySub(s, status) {
+    var t = gb(s.memory.available) + " free · pressure " + pressureWord(s.level);
+    var over = s.overBudget || [];
+    return over.length ? t + " · " + nameOf(status, over[0]) + " over budget" : t;
+}
+
+// A group's size as the window shows it: "4.1 GB", "4.6 of 4.0 GB budget", plus
+// " · +2.1 GB in 30 min" when it grew by 0.5 GB or more.
+function appValue(g) {
+    var t = typeof g.budget === "number" && g.budget > 0
+        ? (Number(g.bytes) / GIB).toFixed(1) + " of " + gb(g.budget) + " budget" : gb(g.bytes);
+    if (typeof g.grew === "number" && g.grew >= HALF_GIB) t += " · +" + gb(g.grew) + " in 30 min";
+    return t;
+}
+var REASONS = {
+    terminal: "Terminal: closing it ends what runs in it",
+    container: "Container: holds your terminal sessions",
+    service: "Service: keeps the desktop working"
+};
+// Why a group has no Close button ("" when it can be closed or the reason is unknown).
+function reasonText(g) { return g.closable ? "" : (REASONS[g.reason] || ""); }
+// The apps tile's steps (label = group name) with the size, budget and growth of that group.
+function appSteps(steps, groups) {
+    return (steps || []).map(function (s) {
+        var g = (groups || []).filter(function (x) { return x.name === s.label; })[0];
+        return g ? { label: s.label, value: appValue(g) } : s;
+    });
+}
+
+// Budgets: 0.5 GB steps, at least 0.5 GB, at most 1024 GB. The next budget as the command takes
+// it (one decimal, "4.5"), or "" when there is none that way. Without a budget, + starts at the
+// app's size rounded up to the next 0.5 GB and - is not offered.
+function budgetStep(budget, bytes, dir) {
+    var h;
+    if (typeof budget !== "number" || budget <= 0) {
+        if (dir < 0) return "";
+        h = Math.max(1, Math.ceil(Number(bytes || 0) / HALF_GIB - 1e-9));
+    } else {
+        h = dir > 0 ? Math.floor(budget / HALF_GIB + 1e-9) + 1 : Math.ceil(budget / HALF_GIB - 1e-9) - 1;
+    }
+    return h < 1 || h > 2048 ? "" : (h / 2).toFixed(1);
+}
+// The Budgets list: the top apps (kind app) of status, then budgets of apps not running.
+function budgetRows(status, settings) {
+    var budgets = (settings && settings.budgets) || {}, seen = {};
+    var rows = ((status && status.groups) || []).filter(function (g) { return g.kind === "app"; })
+        .map(function (g) {
+            seen[g.id] = true;
+            return { id: g.id, name: String(g.name), bytes: g.bytes, budget: g.id in budgets ? budgets[g.id] : null };
+        });
+    Object.keys(budgets).sort().forEach(function (id) {
+        if (!seen[id]) rows.push({ id: id, name: id, bytes: null, budget: budgets[id] });
+    });
+    return rows;
+}
+// "4.1 GB · No budget", "4.1 GB · 4.5 GB budget", "Not running · 3.0 GB budget".
+function budgetLine(row) {
+    return (row.bytes === null ? "Not running" : gb(row.bytes)) + " · "
+        + (row.budget === null ? "No budget" : gb(row.budget) + " budget");
+}
+function mutedRows(status, settings) {
+    return ((settings && settings.muted) || []).map(function (id) { return { id: id, name: nameOf(status, id) }; });
+}
