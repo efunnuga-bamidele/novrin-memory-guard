@@ -30,8 +30,8 @@ anonymous.
 
 Both scripts find the package next to themselves first (`../share` from the repo checkout), then
 `/usr/share/novrin-memory-guard`. Python 3.12 or later, standard library only. The package
-modules are `cli`, `report`, `units`, `readers`, `actions`, `state`, `settings`, `daemon`, `env` and
-`fmt`.
+modules are `cli`, `report`, `units`, `readers`, `actions`, `state`, `settings`, `growth`, `daemon`,
+`env` and `fmt`.
 
 State: `${XDG_STATE_HOME:-~/.local/state}/novrin-memory-guard/` holds
 - `log.jsonl` (rotated to `log.1.jsonl` at 10 MB),
@@ -39,7 +39,10 @@ State: `${XDG_STATE_HOME:-~/.local/state}/novrin-memory-guard/` holds
   or the user froze, and when),
 - `daemon.json` (the watchdog's heartbeat: `pid`, `since`, `heartbeat`, `triggers`),
 - `cpu.json` (CPU samples used to tell "idle" from "running"; see `status`),
+- `growth.json` (each group's size once a minute for 35 minutes; see the watchdog),
 - `.lock` (serialises changes to `paused.json` between the watchdog and the command).
+
+Settings: `${XDG_CONFIG_HOME:-~/.config}/novrin-memory-guard/settings.json` (see `settings`).
 
 Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (default `/sys`),
 `NOVRIN_MG_CGROUP` (default `/sys/fs/cgroup/user.slice/user-$UID.slice`), `NOVRIN_MG_SYSTEMCTL`
@@ -336,13 +339,9 @@ Changes the settings file (see "Settings" under 1.1.0 below; only this command w
 - `ManagedOOMPreference=avoid` asks systemd-oomd to pass over the guard when it picks a cgroup.
   It is a request: oomd may ignore it for cgroups the user owns, so the guard does not rely on it.
 
-## 1.1.0 additions
+## Settings, growth and the window (1.1.0)
 
-Version 1.1.0 adds settings, per-app budgets, a growing-app warning, an explanation when systemd-oomd
-closes an app, a pressure-aware tray icon, and stops offering terminals for closing. Where this
-section and the text above disagree, this section wins (builders fold it into the sections above).
-
-### Settings (`linux/share/novrin_memory_guard/settings.py`, already written)
+### Settings file (`linux/share/novrin_memory_guard/settings.py`)
 
 `${XDG_CONFIG_HOME:-~/.config}/novrin-memory-guard/settings.json`:
 `{"pauseBackground": true, "warnLow": true, "muted": ["<group id>"], "budgets": {"<group id>": <bytes>}}`.
@@ -363,7 +362,7 @@ broken file or field means that field's default. Budgets are 0.25 GB to 1 TB; id
 - Each group gains `"grew"` (bytes, can be negative: its growth over the last 30 minutes, from the
   watchdog's samples; `null` with under 30 minutes of samples or no watchdog), `"budget"` (bytes or
   `null`) and `"over"` (true when `budget` is set and `bytes` > `budget`). Budgets come from
-  settings; growth from `growth.json` (below).
+  settings; growth from `growth.json` (see the watchdog).
 
 ### Window and tray
 

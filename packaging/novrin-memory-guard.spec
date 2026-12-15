@@ -83,5 +83,8 @@ done
 %{plasmoiddir}
 
 %changelog
+* Tue Dec 15 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.1.0-1
+- Settings, per-app budgets, growing-app warning, oomd explanations, tray status; terminals not closable
+
 * Mon Dec 14 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.0.0-1
 - First release

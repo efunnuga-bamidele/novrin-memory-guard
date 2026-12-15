@@ -15,8 +15,10 @@
 0644 /usr/share/novrin-memory-guard/novrin_memory_guard/daemon.py
 0644 /usr/share/novrin-memory-guard/novrin_memory_guard/env.py
 0644 /usr/share/novrin-memory-guard/novrin_memory_guard/fmt.py
+0644 /usr/share/novrin-memory-guard/novrin_memory_guard/growth.py
 0644 /usr/share/novrin-memory-guard/novrin_memory_guard/readers.py
 0644 /usr/share/novrin-memory-guard/novrin_memory_guard/report.py
+0644 /usr/share/novrin-memory-guard/novrin_memory_guard/settings.py
 0644 /usr/share/novrin-memory-guard/novrin_memory_guard/state.py
 0644 /usr/share/novrin-memory-guard/novrin_memory_guard/units.py
 0644 /usr/share/plasma/plasmoids/org.novrin.memoryguard/contents/images/apps.svg
@@ -25,6 +27,7 @@
 0644 /usr/share/plasma/plasmoids/org.novrin.memoryguard/contents/images/history.svg
 0644 /usr/share/plasma/plasmoids/org.novrin.memoryguard/contents/images/memory.svg
 0644 /usr/share/plasma/plasmoids/org.novrin.memoryguard/contents/images/safety.svg
+0644 /usr/share/plasma/plasmoids/org.novrin.memoryguard/contents/images/settings.svg
 0644 /usr/share/plasma/plasmoids/org.novrin.memoryguard/contents/images/swap.svg
 0644 /usr/share/plasma/plasmoids/org.novrin.memoryguard/contents/ui/FullView.qml
 0644 /usr/share/plasma/plasmoids/org.novrin.memoryguard/contents/ui/kit/Backdrop.qml

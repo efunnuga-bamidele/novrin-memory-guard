@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.1.0
+
+- Settings in the window (gear button) and the `settings` command: pause background work on or
+  off, low-memory warnings on or off, muted apps, and a memory budget per app.
+- Budgets warn when an app goes over the amount you set, with a Close button. Nothing is throttled
+  or closed unless you click Close.
+- A warning when an app keeps growing (1.5 GB or more in 30 minutes, now at least 2 GB), the usual
+  sign of a leak, with Close and "Don't warn about it".
+- When systemd-oomd closes an app to keep the desktop running, a notification says which and why.
+- The tray icon shows an amber dot while memory is tight or an app is over budget; its tooltip
+  shows free memory. Top apps show growth and budgets.
+- Terminals (Konsole and others) are never offered for closing: closing one ends everything
+  running in it.
+- Fixes: `resume` reports a job it could not resume; errors are plain sentences, never a Python
+  traceback; `status` asks systemd once.
+
 ## 1.0.0
 
 - First release: the memory watchdog (a user service), the `novrin-memory-guard` command with JSON
