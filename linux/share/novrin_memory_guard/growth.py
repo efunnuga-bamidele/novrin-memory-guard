@@ -31,7 +31,8 @@ def record(samples, grps, now):
         return False
     samples.append((now, {g["id"]: g["bytes"] for g in grps}))
     samples[:] = [s for s in samples if 0 <= now - s[0] <= KEEP]
-    state.write_json("growth.json", {"samples": [{"time": state.now_iso(t), "groups": g} for t, g in samples]})
+    state.write_json("growth.json", {"samples": [{"time": state.now_iso(t), "groups": g} for t, g in samples]},
+                     compact=True)
     return True
 
 

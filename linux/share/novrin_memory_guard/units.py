@@ -86,16 +86,22 @@ def cpu_usage(u):
 # --- names -----------------------------------------------------------------------------------------
 
 def _desktop_fields(path):
-    """(Name=, Categories= list) of a .desktop file's [Desktop Entry] section."""
+    """(Name=, Categories= list) of a .desktop file's [Desktop Entry] section. Spaces around "="
+    are allowed ("Name = Foo")."""
     section, name, categories = None, None, []
     for line in (env.read_text(path) or "").splitlines():
         line = line.strip()
         if line.startswith("["):
             section = line
-        elif section == "[Desktop Entry]" and line.startswith("Name=") and name is None:
-            name = line[5:].strip() or None
-        elif section == "[Desktop Entry]" and line.startswith("Categories="):
-            categories = [c.strip() for c in line[11:].split(";") if c.strip()]
+            continue
+        key, eq, value = line.partition("=")
+        if section != "[Desktop Entry]" or not eq:
+            continue
+        key, value = key.strip(), value.strip()
+        if key == "Name" and name is None:
+            name = value or None
+        elif key == "Categories":
+            categories = [c.strip() for c in value.split(";") if c.strip()]
     return name, categories
 
 
@@ -154,6 +160,21 @@ def listed(u):
     return "session.slice" not in _parents(u) and u.name not in ("init.scope", env.GUARD_UNIT)
 
 
+def launched_app(u):
+    """The app id of a launched app (app-<id>-<n>.scope, app-<id>@<x>.service in app.slice) before
+    any .desktop lookup, else None."""
+    if "app.slice" not in _parents(u):
+        return None
+    am = APP_SCOPE_RE.match(u.name) or APP_SERVICE_RE.match(u.name)
+    if not am:
+        return None
+    app_id = unescape(am.group(1))
+    for prefix in ("flatpak-", "gnome-"):
+        if app_id.startswith(prefix) and len(app_id) > len(prefix):
+            app_id = app_id[len(prefix):]
+    return app_id
+
+
 def classify(u, cache):
     """(id, name, kind, closable) for one unit. `cache` keeps looked-up names between calls.
     Only launched apps (app-<id>-<n>.scope, app-<id>@<x>.service in app.slice) are closable: plain
@@ -166,13 +187,8 @@ def classify(u, cache):
         if key not in cache:
             cache[key] = container_name(m.group(1))
         return u.name, cache[key], "container", False
-    in_app = "app.slice" in _parents(u)
-    am = (APP_SCOPE_RE.match(u.name) or APP_SERVICE_RE.match(u.name)) if in_app else None
-    if am:
-        app_id = unescape(am.group(1))
-        for prefix in ("flatpak-", "gnome-"):
-            if app_id.startswith(prefix) and len(app_id) > len(prefix):
-                app_id = app_id[len(prefix):]
+    app_id = launched_app(u)
+    if app_id is not None:
         key = ("app", app_id)
         if key not in cache:
             cache[key] = desktop_lookup(app_id) or (app_id, app_id, False)
@@ -205,6 +221,31 @@ def groups(units, cache=None):
         g["bytes"] += u.bytes
         g["units"].append(u.name)
     return sorted(by_id.values(), key=lambda g: (-g["bytes"], g["id"]))
+
+
+def sizes(units, wanted):
+    """{group id: bytes} for the listed groups whose id is in `wanted`, as groups() would id them, but
+    cheaply (`status --brief`): no container names, and a .desktop lookup only for an app whose id
+    could resolve to a wanted id (desktop_lookup returns the id itself, or a file stem that equals it
+    or ends in ".<id>", case-insensitively)."""
+    wanted_lower = [w.lower() for w in wanted]
+    ids = {}
+    out = {}
+    for u in units:
+        if not listed(u):
+            continue
+        app_id = launched_app(u)
+        if app_id is None:
+            gid = u.name  # a container or a service: its id is the unit name
+        elif app_id in ids:
+            gid = ids[app_id]
+        else:
+            a = app_id.lower()
+            maybe = any(w == a or w.endswith("." + a) for w in wanted_lower)
+            gid = ids[app_id] = ((desktop_lookup(app_id) or (app_id,))[0] if maybe else app_id)
+        if gid in wanted:
+            out[gid] = out.get(gid, 0) + u.bytes
+    return out
 
 
 def short_name(group):

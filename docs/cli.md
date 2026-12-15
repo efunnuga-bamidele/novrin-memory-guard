@@ -54,7 +54,7 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
 
 ```json
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "time": "2026-12-14T19:20:00+00:00",
   "level": "ok",
   "memory": {"total": 16000000000, "available": 3600000000, "used": 12400000000},
@@ -127,8 +127,10 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
 ### `status --brief`
 
 The tray polls it every 30 s: `{"version", "time", "level", "memory", "pressure", "overBudget",
-"guard": {"running"}}` only, as above. It reads the groups only when a budget is set (for
-`overBudget`), reads no background jobs, oomd or history, and makes one `systemctl` call (the
+"guard": {"running"}}` only, as above. It reads the groups only when a budget is set, and then only
+sizes the budgeted ids for `overBudget` (same ids and order as `status`): no `podman` call for
+container names, and a .desktop lookup only for an app whose id could resolve to a budgeted id. It
+reads no background jobs, oomd or history, and makes one `systemctl` call (the
 `is-active` for `guard.running`). Like `status` it first thaws expired pauses; that adds a `thaw`
 call only when a pause has expired.
 
@@ -235,7 +237,7 @@ empty `units` and `ignored` when `paused.json` named a unit Memory Guard does no
 
 ## `settings`
 
-Changes the settings file (see "Settings" under 1.1.0 below; only this command writes it).
+Changes the settings file (see "Settings" under 1.1.0 below).
 
 - `settings` prints `{"ok": true, "settings": {…}}` (the cleaned settings).
 - `settings pause on|off` (`pauseBackground`), `settings warn on|off` (`warnLow`), `settings mute
@@ -281,7 +283,7 @@ Changes the settings file (see "Settings" under 1.1.0 below; only this command w
   body HTML-escaped, one thread waiting for the answer.
 - Growth: on each 60 s snapshot the watchdog records every listed group's bytes in `growth.json`
   (state folder): `{"samples": [{"time": "<iso>", "groups": {"<id>": <bytes>, …}}, …]}`, keeping 35
-  minutes, written with `write_json` at most once a minute. `grew` for a group = bytes now − bytes in
+  minutes, written with `write_json` (compact: no indent or spaces) at most once a minute. `grew` for a group = bytes now − bytes in
   the oldest sample that is at least 30 minutes old and contains the group; `null` if there is none,
   when the group is missing from the newest sample, or when the newest sample is over 150 s old (no
   watchdog). Samples survive a restart.
@@ -290,8 +292,8 @@ Changes the settings file (see "Settings" under 1.1.0 below; only this command w
   the sample `grew` is measured from to now), and is not muted. At most one per app per 2 hours
   (kept in memory). Title "<Name> keeps growing", body "<Name> grew <x.x> GB in 30 minutes and now
   uses <y.y> GB. Closing and reopening it gives the memory back." Buttons: `close` "Close <short>"
-  (only when closable), `mute` "Don't warn about <short>" (runs `settings.mute`, the same code as
-  `settings mute`, logged as action `settings`: "Muted warnings for <Name> from the notification."),
+  (only when closable), `mute` "Don't warn about <short>" (runs `settings.mute`, which like
+  `settings mute` changes the file under `settings.lock`; offered only for an id `settings.ID_RE` accepts, logged as action `settings`: "Muted warnings for <Name> from the notification."),
   `open` "Open Memory Guard". Logged as action `growing` with `group`, `bytes`, `grew`.
 - Budgets (each 60 s snapshot): a group over its budget that is not muted gets one notification,
   then none until it falls under 90% of its budget (re-armed; a group that is not running counts as
@@ -302,12 +304,14 @@ Changes the settings file (see "Settings" under 1.1.0 below; only this command w
 - When systemd-oomd closes an app (each 60 s snapshot): the watchdog reads new systemd-oomd lines
   (`journalctl -u systemd-oomd -o json --no-pager -q --after-cursor <cursor>`; with no cursor yet,
   `--since -2min`; the cursor of the last entry read is kept in `daemon.json` as `oomdCursor`, so a
-  restart reads on from there). For each `Killed <cgroup path> due to …` line whose path is below
+  restart reads on from there; if `journalctl` fails while reading on from a cursor, which it does for
+  a cursor it rejects, the cursor is cleared and the next snapshot starts again with `--since -2min`). For each `Killed <cgroup path> due to …` line whose path is below
   this user's `/user.slice/user-<uid>.slice/user@<uid>.service/`: it names the group as `status`
   would from the unit at the end of the path (an app scope or service gives the app's name, a
   container its container name, else the unit name) and logs action `oomd` with `group` and `what`
-  ("systemd-oomd closed Google Chrome, to keep the desktop running."). The first 3 such lines of a
-  snapshot are also notified: title "Memory ran out", body "To keep the desktop running, the system
+  ("systemd-oomd closed Google Chrome, to keep the desktop running."), timed at the entry's own
+  `__REALTIME_TIMESTAMP` (old kills too, such as those read after the guard was stopped for days).
+  The first 3 such lines of a snapshot that are under 2 minutes old are also notified: title "Memory ran out", body "To keep the desktop running, the system
   closed <Name>. Unsaved work in it may be lost." (when the reason mentions swap: "… closed <Name>
   because swap was nearly full. …"), button `open` only. Kills under other users or outside the
   user manager are ignored. If the journal cannot be read, nothing happens (no error).
@@ -347,7 +351,10 @@ Changes the settings file (see "Settings" under 1.1.0 below; only this command w
 `{"pauseBackground": true, "warnLow": true, "muted": ["<group id>"], "budgets": {"<group id>": <bytes>}}`.
 Defaults: both switches on, nothing muted, no budgets. `settings.load()` never fails: a missing or
 broken file or field means that field's default. Budgets are 0.25 GB to 1 TB; ids match
-`settings.ID_RE`. Only the command writes the file (`settings.save`, atomic).
+`settings.ID_RE`. The command and the watchdog's "Don't warn about …" button (`settings.mute`) write
+the file: each read-modify-write holds `settings.lock` (flock, next to `settings.json`), and the write
+itself is atomic (`settings.save`). The mute button is offered only for an id `settings.ID_RE`
+accepts; `settings.mute` raises `ValueError` for any other.
 
 - `pauseBackground` off: the watchdog pauses nothing (it still warns), and on its next snapshot it
   thaws what it had paused ("Resumed … Pausing background work was turned off."). User pauses

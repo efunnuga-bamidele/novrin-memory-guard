@@ -24,6 +24,7 @@ GROWING_EVERY = 2 * 3600
 BUDGET_EVERY = 30 * 60
 BUDGET_REARM = 0.9
 OOMD_SHOWN = 3
+OOMD_FRESH = 2 * 60  # an oomd kill older than this is logged but not notified
 
 
 class PsiTriggers:
@@ -170,7 +171,9 @@ class Guard:
 
     def _send(self, title, body, group=None, mute=False):
         """One notification (notify-send --wait, not blocking the loop) and one thread for its answer.
-        Buttons: Close (only for a closable group), Don't warn (with `mute`), Open Memory Guard."""
+        Buttons: Close (only for a closable group), Don't warn (with `mute`, and only for an id
+        settings.ID_RE accepts: any other could not be kept in settings.json), Open Memory Guard."""
+        mute = bool(mute and group and settings.ID_RE.match(group["id"]))
         argv = [env.tool("notify-send"), "--app-name=Memory Guard", "--icon=org.novrin.memoryguard"]
         if group and group["closable"]:
             argv.append(f"--action=close=Close {units.short_name(group)}")
@@ -192,7 +195,7 @@ class Guard:
         elif choice[0] == "mute" and group and mute:
             try:
                 settings.mute(group["id"])
-            except OSError:
+            except (OSError, ValueError):
                 return
             state.action("settings", f"Muted warnings for {group['name']} from the notification.",
                          group=group["id"])
@@ -254,14 +257,17 @@ class Guard:
             self._send(f"{name} is over its budget", body, g, mute=True)
 
     def explain_oomd(self):
-        """Explains what systemd-oomd closed under this user since the last look. A journal that
-        cannot be read means nothing happens."""
+        """Explains what systemd-oomd closed under this user since the last look. Every kill is logged
+        at its own time; only kills under 2 minutes old are notified (after the guard was stopped,
+        the first look reads every older kill since the saved cursor). A journal that cannot be read
+        means nothing happens."""
         got = readers.oomd_entries(self.oomd_cursor)
         if got is None:
             return
-        msgs, self.oomd_cursor = got
+        entries, self.oomd_cursor = got
+        now = self.clock()
         shown = 0
-        for msg in msgs:
+        for msg, at in entries:
             kill = readers.parse_oomd_kill(msg, os.getuid())
             if kill is None:
                 continue
@@ -269,8 +275,9 @@ class Guard:
             u = units.Unit(name=rel.rsplit("/", 1)[-1], rel=rel, path="", bytes=0)
             gid, name = units.classify(u, self.names)[:2]
             because = " because swap was nearly full" if swap else ""
-            state.action("oomd", f"systemd-oomd closed {name}{because}, to keep the desktop running.", group=gid)
-            if shown < OOMD_SHOWN:
+            state.action("oomd", f"systemd-oomd closed {name}{because}, to keep the desktop running.",
+                         at=at, group=gid)
+            if at is not None and now - at < OOMD_FRESH and shown < OOMD_SHOWN:
                 shown += 1
                 self._send("Memory ran out", f"To keep the desktop running, the system closed {name}{because}. "
                                              "Unsaved work in it may be lost.")

@@ -1,8 +1,11 @@
 """The person's choices: ~/.config/novrin-memory-guard/settings.json (see docs/cli.md, `settings`).
 
-The watchdog reads them on every snapshot (load() is cheap), the command changes them. A missing or
+The watchdog reads them on every snapshot (load() is cheap); the command changes them, and so does the
+watchdog's "Don't warn about …" button (mute), each read-modify-write under settings.lock. A missing or
 broken file, or a broken field, means the default for that field: settings never stop the guard."""
 
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -62,14 +65,36 @@ def save(data):
     return data
 
 
+@contextlib.contextmanager
+def locked():
+    """Serialises read-modify-write of settings.json between the command and the watchdog
+    (settings.lock next to it). Raises OSError."""
+    os.makedirs(config_dir(), exist_ok=True)
+    with open(os.path.join(config_dir(), "settings.lock"), "a", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def update(fields_of):
+    """Under the lock: loads, applies `fields_of(settings)` (a dict of already valid values), saves
+    and returns the new settings. Raises OSError."""
+    with locked():
+        data = load()
+        data.update(fields_of(data))
+        return save(data)
+
+
 def change(**fields):
-    """Loads, applies `fields` (already valid values), saves and returns the new settings."""
-    data = load()
-    data.update(fields)
-    return save(data)
+    """Applies `fields` (already valid values) under the lock; returns the new settings."""
+    return update(lambda _: fields)
 
 
 def mute(group_id):
-    """Adds an app id to `muted` (the watchdog's "Don't warn about …" button and `settings mute`)."""
-    data = load()
-    return save({**data, "muted": sorted(set(data["muted"]) | {group_id})})
+    """Adds an app id to `muted` (the watchdog's "Don't warn about …" button). ValueError for an id
+    that fails ID_RE: clean() would drop it, so it could never be muted."""
+    if not isinstance(group_id, str) or not ID_RE.match(group_id):
+        raise ValueError(f"not an app id: {group_id!r}")
+    return update(lambda data: {"muted": sorted(set(data["muted"]) | {group_id})})

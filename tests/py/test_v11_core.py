@@ -2,6 +2,7 @@
 failures, the state-folder error, and the guard cap only without the watchdog."""
 
 import os
+import threading
 import time
 from unittest import mock
 
@@ -74,6 +75,19 @@ class SettingsCommand(HostCase):
         self.assertEqual(run("settings", "budget", "x.y", "1024")[0], 0)
         self.assertEqual(run("settings", "budget", "x.y", "0.3")[0], 0)
 
+    def test_read_modify_write_waits_for_the_settings_lock(self):
+        done = threading.Event()
+        with settings.locked():  # another writer (the watchdog's mute button) is mid-change
+            t = threading.Thread(target=lambda: (run("settings", "budget", "com.google.Chrome", "4"), done.set()))
+            t.start()
+            self.assertFalse(done.wait(0.3))
+            settings.save({**settings.load(), "muted": ["org.kde.dolphin"]})
+        t.join(10)
+        self.assertEqual(settings.load()["muted"], ["org.kde.dolphin"])  # not lost to a stale read
+        self.assertEqual(settings.load()["budgets"], {"com.google.Chrome": 4 * GIB})
+        settings.mute("com.google.Chrome")
+        self.assertEqual(settings.load()["muted"], ["com.google.Chrome", "org.kde.dolphin"])
+
     def test_save_failure_exit_1(self):
         with mock.patch.object(settings, "save", side_effect=OSError(30, "Read-only file system")):
             code, out = run("settings", "warn", "off")
@@ -135,6 +149,25 @@ class Brief(HostCase):
         self.assertEqual((code, out[0]["overBudget"]), (0, ["com.google.Chrome"]))
         self.assertEqual(len(self.host.calls("systemctl")), 1)
 
+    def test_budget_set_with_containers_running_makes_no_podman_call(self):
+        settings.save({"budgets": {"com.google.Chrome": 4 * GIB, f"libpod-{CONTAINER_HASH}.scope": GIB}})
+        looked = []
+        real = units.desktop_lookup
+        with mock.patch.object(units, "desktop_lookup", lambda a: looked.append(a) or real(a)):
+            code, out = run("status", "--brief")
+        self.assertEqual((code, out[0]["overBudget"]), (0, ["com.google.Chrome", f"libpod-{CONTAINER_HASH}.scope"]))
+        self.assertEqual(self.host.calls("podman"), [])
+        self.assertEqual(looked, ["com.google.Chrome"])  # only the app a budget could name
+
+    def test_brief_over_budget_matches_status(self):
+        self.host.add_unit(f"{MANAGER}/app.slice/app-chrome-91.scope", 0.5)  # resolves to com.google.Chrome
+        settings.save({"budgets": {"com.google.Chrome": int(4.5 * GIB), "com.anthropic.Claude": 3 * GIB,
+                                   "kde-baloo.service": settings.MIN_BUDGET, "org.kde.dolphin": GIB,
+                                   f"libpod-{CONTAINER_HASH}.scope": 2 * GIB}})
+        brief = run("status", "--brief")[1][0]["overBudget"]
+        self.assertEqual(brief, ["com.google.Chrome", "com.anthropic.Claude", "kde-baloo.service"])
+        self.assertEqual(brief, report.status()["overBudget"])
+
     def test_usage(self):
         self.assertEqual(run("status", "--brief", "x")[0], 2)
         self.assertEqual(run("status", "--short")[0], 2)
@@ -178,6 +211,17 @@ class Terminals(HostCase):
                         "Categories=TerminalEmulator;\n")
         k = {x["id"]: x for x in units.groups(units.walk())}["org.kde.konsole"]
         self.assertEqual((k["closable"], k["reason"]), (True, None))
+        self.host.write("data2/applications/org.kde.konsole.desktop",
+                        "[Desktop Entry]\nName = Konsole\n[Desktop Action x]\nCategories = TerminalEmulator;\n")
+        k = {x["id"]: x for x in units.groups(units.walk())}["org.kde.konsole"]
+        self.assertEqual((k["name"], k["closable"]), ("Konsole", True))
+
+    def test_spaces_around_equals(self):
+        self.host.write("data2/applications/org.kde.konsole.desktop",
+                        "[Desktop Entry]\nType = Application\nName = Konsole Terminal\n"
+                        "Categories = Qt; KDE;System;TerminalEmulator;\n[Desktop Action new]\nName = New Window\n")
+        k = {x["id"]: x for x in units.groups(units.walk())}["org.kde.konsole"]
+        self.assertEqual((k["name"], k["closable"], k["reason"]), ("Konsole Terminal", False, "terminal"))
 
 
 class ResumeFailure(HostCase):
