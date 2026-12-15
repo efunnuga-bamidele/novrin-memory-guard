@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from . import actions, env, fmt, readers, state, units
+from . import actions, env, fmt, growth, readers, settings, state, units
 
 TRIGGERS = {"mild": "some 150000 2000000", "high": "some 500000 2000000"}
 SNAPSHOT_EVERY = 60
@@ -20,6 +20,10 @@ USER_CAP = actions.USER_CAP
 NOTIFY_EVERY = 10 * 60
 TRIGGER_LOG_EVERY = 30
 LEVELS = ["ok", "mild", "high"]
+GROWING_EVERY = 2 * 3600
+BUDGET_EVERY = 30 * 60
+BUDGET_REARM = 0.9
+OOMD_SHOWN = 3
 
 
 class PsiTriggers:
@@ -103,6 +107,12 @@ class Guard:
         self.units = []
         self.logged_level = None  # the level of the last trigger line
         self.trigger_logged = {}  # level -> time of the last trigger line at that level
+        self.samples = growth.load()  # growth.json, kept in memory between snapshots
+        self.grow_warned = {}  # app id -> time of its last growing-app warning
+        self.budget_warned = {}  # group id -> time of its last budget warning
+        self.budget_armed = {}  # group id -> False after a warning, until it falls under 90% of its budget
+        cursor = state.load_daemon().get("oomdCursor")
+        self.oomd_cursor = cursor if isinstance(cursor, str) else None
 
     # -- facts ---------------------------------------------------------------------------------
     def snapshot(self, kind, trigger=None):
@@ -144,32 +154,48 @@ class Guard:
         reason = f" Memory pressure {fmt.pct(psi['some']['avg10'])}." if psi else ""
         actions.pause(by="guard", reason=reason, skip=skip, now=now)
 
-    def notify(self, grps):
+    def notify(self, grps, prefs=None):
+        prefs = settings.load() if prefs is None else prefs
         now = self.clock()
         if self.last_notify is not None and now - self.last_notify < NOTIFY_EVERY:
             return
         self.last_notify = now
         top = grps[:3]
         biggest = ", ".join(f"{g['name']} {fmt.size(g['bytes'])}" for g in top) or "nothing large"
-        body = f"Biggest now: {biggest}. Background work is paused."
-        closable = next((g for g in grps if g["closable"]), None)
-        argv = [env.tool("notify-send"), "--app-name=Memory Guard", "--icon=org.novrin.memoryguard"]
-        if closable:
-            argv.append(f"--action=close=Close {units.short_name(closable)}")
-        argv += ["--action=open=Open Memory Guard", "--wait", "Memory is running low", html.escape(body, quote=False)]
+        paused = " Background work is paused." if prefs["pauseBackground"] else ""
+        body = f"Biggest now: {biggest}.{paused}"
+        closable = next((g for g in grps if g["closable"] and g["id"] not in prefs["muted"]), None)
         state.action("notify", f"Warned that memory is running low. {body}")
+        self._send("Memory is running low", body, closable)
+
+    def _send(self, title, body, group=None, mute=False):
+        """One notification (notify-send --wait, not blocking the loop) and one thread for its answer.
+        Buttons: Close (only for a closable group), Don't warn (with `mute`), Open Memory Guard."""
+        argv = [env.tool("notify-send"), "--app-name=Memory Guard", "--icon=org.novrin.memoryguard"]
+        if group and group["closable"]:
+            argv.append(f"--action=close=Close {units.short_name(group)}")
+        if group and mute:
+            argv.append(f"--action=mute=Don't warn about {units.short_name(group)}")
+        argv += ["--action=open=Open Memory Guard", "--wait", title, html.escape(body, quote=False)]
         try:
             proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, text=True)
         except OSError:
             return
-        threading.Thread(target=self._answer, args=(proc, closable), daemon=True).start()
+        threading.Thread(target=self._answer, args=(proc, group, mute), daemon=True).start()
 
-    def _answer(self, proc, closable):
+    def _answer(self, proc, group, mute=False):
         out, _ = proc.communicate()
         choice = (out or "").strip().splitlines()[-1:] or [""]
-        if choice[0] == "close" and closable:
-            actions.close(closable["id"], via="notification")
+        if choice[0] == "close" and group and group["closable"]:
+            actions.close(group["id"], via="notification")  # re-checks that the group is closable
+        elif choice[0] == "mute" and group and mute:
+            try:
+                settings.mute(group["id"])
+            except OSError:
+                return
+            state.action("settings", f"Muted warnings for {group['name']} from the notification.",
+                         group=group["id"])
         elif choice[0] == "open":
             try:
                 subprocess.Popen(["plasmawindowed", "org.novrin.memoryguard"], stdin=subprocess.DEVNULL,
@@ -177,11 +203,77 @@ class Guard:
             except OSError:
                 pass
 
-    def react(self, lvl, psi, grps):
-        if lvl in ("mild", "high"):
+    def react(self, lvl, psi, grps, prefs=None):
+        prefs = settings.load() if prefs is None else prefs
+        if lvl in ("mild", "high") and prefs["pauseBackground"]:
             self.pause_jobs(psi)
-        if lvl == "high":
-            self.notify(grps)
+        if lvl == "high" and prefs["warnLow"]:
+            self.notify(grps, prefs)
+
+    def watch_growth(self, grps, now, prefs):
+        """Records this snapshot in growth.json and warns about an app that keeps growing
+        (at most once per app every 2 hours). Only warns: nothing is closed."""
+        growth.record(self.samples, grps, now)
+        for g in grps:
+            if g["id"] in prefs["muted"]:
+                continue
+            last = self.grow_warned.get(g["id"])
+            if last is not None and 0 <= now - last < GROWING_EVERY:
+                continue
+            by = growth.growing(self.samples, g, now)
+            if by is None:
+                continue
+            self.grow_warned[g["id"]] = now
+            name = g["name"]
+            body = (f"{name} grew {fmt.size(by)} in 30 minutes and now uses {fmt.size(g['bytes'])}. "
+                    "Closing and reopening it gives the memory back.")
+            state.action("growing", f"Warned that {name} keeps growing: {fmt.size(by)} in 30 minutes, "
+                                    f"{fmt.size(g['bytes'])} now.", group=g["id"], bytes=g["bytes"], grew=by)
+            self._send(f"{name} keeps growing", body, g, mute=True)
+
+    def watch_budgets(self, grps, now, prefs):
+        """One warning when a group goes over its budget, re-armed when it falls under 90% of it,
+        and at most once per 30 minutes per group. A budget only warns: nothing is throttled or closed."""
+        by_id = {g["id"]: g for g in grps}
+        for gid, budget in prefs["budgets"].items():
+            g = by_id.get(gid)
+            used = g["bytes"] if g else 0
+            if used < BUDGET_REARM * budget:
+                self.budget_armed[gid] = True
+            if g is None or used <= budget or gid in prefs["muted"] or not self.budget_armed.get(gid, True):
+                continue
+            last = self.budget_warned.get(gid)
+            if last is not None and 0 <= now - last < BUDGET_EVERY:
+                continue
+            self.budget_armed[gid] = False
+            self.budget_warned[gid] = now
+            name = g["name"]
+            body = f"{name} uses {fmt.size(used)}, over the {fmt.size(budget)} budget you set."
+            state.action("budget", f"Warned that {name} is over its budget: {fmt.size(used)} of "
+                                   f"{fmt.size(budget)}.", group=gid, bytes=used, budget=budget)
+            self._send(f"{name} is over its budget", body, g, mute=True)
+
+    def explain_oomd(self):
+        """Explains what systemd-oomd closed under this user since the last look. A journal that
+        cannot be read means nothing happens."""
+        got = readers.oomd_entries(self.oomd_cursor)
+        if got is None:
+            return
+        msgs, self.oomd_cursor = got
+        shown = 0
+        for msg in msgs:
+            kill = readers.parse_oomd_kill(msg, os.getuid())
+            if kill is None:
+                continue
+            rel, swap = kill
+            u = units.Unit(name=rel.rsplit("/", 1)[-1], rel=rel, path="", bytes=0)
+            gid, name = units.classify(u, self.names)[:2]
+            because = " because swap was nearly full" if swap else ""
+            state.action("oomd", f"systemd-oomd closed {name}{because}, to keep the desktop running.", group=gid)
+            if shown < OOMD_SHOWN:
+                shown += 1
+                self._send("Memory ran out", f"To keep the desktop running, the system closed {name}{because}. "
+                                             "Unsaved work in it may be lost.")
 
     def thaw_capped(self):
         now = self.clock()
@@ -190,7 +282,7 @@ class Guard:
 
     def heartbeat(self):
         state.save_daemon({"pid": os.getpid(), "since": self.since, "heartbeat": state.now_iso(self.clock()),
-                           "triggers": self.triggers})
+                           "triggers": self.triggers, "oomdCursor": self.oomd_cursor})
 
     # -- events --------------------------------------------------------------------------------
     def on_trigger(self, name):
@@ -201,6 +293,9 @@ class Guard:
     def on_tick(self):
         lvl, psi, grps = self.snapshot("snapshot")
         now = self.clock()
+        prefs = settings.load()
+        if not prefs["pauseBackground"] and any(e.get("by") == "guard" for e in state.load_paused().values()):
+            actions.resume(lambda u, e: e.get("by") == "guard", ". Pausing background work was turned off")
         if lvl == "ok" and (psi is None or psi["some"]["avg10"] < CALM_BELOW):  # no PSI: level alone
             self.calm_since = now if self.calm_since is None else self.calm_since
             if now - self.calm_since >= CALM_FOR:
@@ -208,7 +303,10 @@ class Guard:
         else:
             self.calm_since = None
         self.thaw_capped()
-        self.react(lvl, psi, grps)
+        self.react(lvl, psi, grps, prefs)
+        self.watch_growth(grps, now, prefs)
+        self.watch_budgets(grps, now, prefs)
+        self.explain_oomd()
         self.heartbeat()
 
     def start(self):

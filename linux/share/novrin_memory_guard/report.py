@@ -2,7 +2,7 @@
 
 import time
 
-from . import VERSION, env, fmt, readers, settings, state, units
+from . import VERSION, env, fmt, growth, readers, settings, state, units
 
 TILES = ["memory", "apps", "background", "swap", "safety", "history"]
 HEARTBEAT_FRESH = 150  # seconds: the watchdog writes one every 60 s
@@ -77,6 +77,7 @@ def status(now=None, running=ASK):
     running = guard_running() if running is ASK else running
     daemon = state.load_daemon()
     counts = history(state.read_log(7, now=now, limit=10 ** 9))
+    growth.annotate(grps[:10], now)
     return {
         "version": VERSION,
         "time": state.now_iso(now),
