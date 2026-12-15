@@ -149,6 +149,25 @@ class Brief(HostCase):
         self.assertEqual((code, out[0]["overBudget"]), (0, ["com.google.Chrome"]))
         self.assertEqual(len(self.host.calls("systemctl")), 1)
 
+    def test_budget_set_with_containers_running_makes_no_podman_call(self):
+        settings.save({"budgets": {"com.google.Chrome": 4 * GIB, f"libpod-{CONTAINER_HASH}.scope": GIB}})
+        looked = []
+        real = units.desktop_lookup
+        with mock.patch.object(units, "desktop_lookup", lambda a: looked.append(a) or real(a)):
+            code, out = run("status", "--brief")
+        self.assertEqual((code, out[0]["overBudget"]), (0, ["com.google.Chrome", f"libpod-{CONTAINER_HASH}.scope"]))
+        self.assertEqual(self.host.calls("podman"), [])
+        self.assertEqual(looked, ["com.google.Chrome"])  # only the app a budget could name
+
+    def test_brief_over_budget_matches_status(self):
+        self.host.add_unit(f"{MANAGER}/app.slice/app-chrome-91.scope", 0.5)  # resolves to com.google.Chrome
+        settings.save({"budgets": {"com.google.Chrome": int(4.5 * GIB), "com.anthropic.Claude": 3 * GIB,
+                                   "kde-baloo.service": settings.MIN_BUDGET, "org.kde.dolphin": GIB,
+                                   f"libpod-{CONTAINER_HASH}.scope": 2 * GIB}})
+        brief = run("status", "--brief")[1][0]["overBudget"]
+        self.assertEqual(brief, ["com.google.Chrome", "com.anthropic.Claude", "kde-baloo.service"])
+        self.assertEqual(brief, report.status()["overBudget"])
+
     def test_usage(self):
         self.assertEqual(run("status", "--brief", "x")[0], 2)
         self.assertEqual(run("status", "--short")[0], 2)
@@ -192,6 +211,17 @@ class Terminals(HostCase):
                         "Categories=TerminalEmulator;\n")
         k = {x["id"]: x for x in units.groups(units.walk())}["org.kde.konsole"]
         self.assertEqual((k["closable"], k["reason"]), (True, None))
+        self.host.write("data2/applications/org.kde.konsole.desktop",
+                        "[Desktop Entry]\nName = Konsole\n[Desktop Action x]\nCategories = TerminalEmulator;\n")
+        k = {x["id"]: x for x in units.groups(units.walk())}["org.kde.konsole"]
+        self.assertEqual((k["name"], k["closable"]), ("Konsole", True))
+
+    def test_spaces_around_equals(self):
+        self.host.write("data2/applications/org.kde.konsole.desktop",
+                        "[Desktop Entry]\nType = Application\nName = Konsole Terminal\n"
+                        "Categories = Qt; KDE;System;TerminalEmulator;\n[Desktop Action new]\nName = New Window\n")
+        k = {x["id"]: x for x in units.groups(units.walk())}["org.kde.konsole"]
+        self.assertEqual((k["name"], k["closable"], k["reason"]), ("Konsole Terminal", False, "terminal"))
 
 
 class ResumeFailure(HostCase):

@@ -54,12 +54,14 @@ def budgeted(grps, budgets):
 
 
 def brief(now=None, running=ASK):
-    """What the tray polls every 30 s: no group names, no background jobs, one systemctl call."""
+    """What the tray polls every 30 s: no group names, no background jobs, one systemctl call. With
+    budgets set, only the budgeted groups are sized (units.sizes: no podman, few .desktop lookups)."""
     now = time.time() if now is None else now
     mem = readers.memory()
     psi = readers.pressure()
     budgets = settings.load()["budgets"]
-    over = budgeted(units.groups(units.walk()), budgets) if budgets else []
+    sized = units.sizes(units.walk(), budgets) if budgets else {}
+    over = [gid for gid, used in sorted(sized.items(), key=lambda s: (-s[1], s[0])) if used > budgets[gid]]
     return {"version": VERSION, "time": state.now_iso(now), "level": readers.level(mem, psi), "memory": mem,
             "pressure": psi, "overBudget": over,
             "guard": {"running": guard_running() if running is ASK else running}}

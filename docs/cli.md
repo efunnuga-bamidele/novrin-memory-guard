@@ -127,8 +127,10 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
 ### `status --brief`
 
 The tray polls it every 30 s: `{"version", "time", "level", "memory", "pressure", "overBudget",
-"guard": {"running"}}` only, as above. It reads the groups only when a budget is set (for
-`overBudget`), reads no background jobs, oomd or history, and makes one `systemctl` call (the
+"guard": {"running"}}` only, as above. It reads the groups only when a budget is set, and then only
+sizes the budgeted ids for `overBudget` (same ids and order as `status`): no `podman` call for
+container names, and a .desktop lookup only for an app whose id could resolve to a budgeted id. It
+reads no background jobs, oomd or history, and makes one `systemctl` call (the
 `is-active` for `guard.running`). Like `status` it first thaws expired pauses; that adds a `thaw`
 call only when a pause has expired.
 
