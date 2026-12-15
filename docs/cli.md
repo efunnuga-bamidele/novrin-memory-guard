@@ -54,7 +54,7 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
 
 ```json
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "time": "2026-12-14T19:20:00+00:00",
   "level": "ok",
   "memory": {"total": 16000000000, "available": 3600000000, "used": 12400000000},
@@ -283,7 +283,7 @@ Changes the settings file (see "Settings" under 1.1.0 below).
   body HTML-escaped, one thread waiting for the answer.
 - Growth: on each 60 s snapshot the watchdog records every listed group's bytes in `growth.json`
   (state folder): `{"samples": [{"time": "<iso>", "groups": {"<id>": <bytes>, …}}, …]}`, keeping 35
-  minutes, written with `write_json` at most once a minute. `grew` for a group = bytes now − bytes in
+  minutes, written with `write_json` (compact: no indent or spaces) at most once a minute. `grew` for a group = bytes now − bytes in
   the oldest sample that is at least 30 minutes old and contains the group; `null` if there is none,
   when the group is missing from the newest sample, or when the newest sample is over 150 s old (no
   watchdog). Samples survive a restart.

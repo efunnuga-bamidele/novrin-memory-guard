@@ -332,9 +332,9 @@ class Cost(WatchCase):
         writes = []
         real = state.write_json
 
-        def counting(name, data):
+        def counting(name, data, **kw):
             writes.append(name)
-            real(name, data)
+            real(name, data, **kw)
 
         with mock.patch.object(state, "write_json", counting):
             for _ in range(3):
@@ -342,4 +342,8 @@ class Cost(WatchCase):
                 self.clock.t += 60
         self.assertEqual(len(self.host.calls("journalctl")), 3)
         self.assertEqual(writes.count("growth.json"), 3)
+        with open(state.path("growth.json"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotIn("\n", text)  # compact: no indent
+        self.assertNotIn(", ", text)
         self.assertEqual(self.host.verb_calls("freeze"), [])

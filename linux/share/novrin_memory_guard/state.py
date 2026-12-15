@@ -46,12 +46,16 @@ def read_json(name, default):
     return data if isinstance(data, type(default)) else default
 
 
-def write_json(name, data):
+def write_json(name, data, compact=False):
+    """Writes atomically (temp file + rename, fsynced); `compact` drops the indent and spaces."""
     os.makedirs(env.state_dir(), exist_ok=True)
     target = path(name)
     tmp = f"{target}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1, sort_keys=True)
+        if compact:
+            json.dump(data, f, separators=(",", ":"), sort_keys=True)
+        else:
+            json.dump(data, f, indent=1, sort_keys=True)
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, target)
