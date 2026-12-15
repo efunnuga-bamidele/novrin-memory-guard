@@ -12,7 +12,7 @@
         "Id": "org.novrin.memoryguard",
         "License": "MIT",
         "Name": "Memory Guard",
-        "Version": "1.1.0",
+        "Version": "1.1.1",
         "EnabledByDefault": true
     },
     "X-Plasma-API-Minimum-Version": "6.0",

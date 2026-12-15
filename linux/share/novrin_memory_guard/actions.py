@@ -23,7 +23,7 @@ def close(group_id, via=None):
     if not units.stop(group["units"]):
         return 1, {"ok": False, "error": f"{group['name']} did not close."}
     how = " from the notification" if via == "notification" else ""
-    state.action("close", f"Closed {group['name']}{how}, freeing {fmt.size(group['bytes'])}.",
+    state.action("close", f"Closed {group['name']}{how}, freeing {fmt.freed(group['bytes'])}.",
                  group=group["id"], units=group["units"], freed=group["bytes"])
     return 0, {"ok": True, "closed": group["name"], "freed": group["bytes"]}
 

@@ -191,7 +191,7 @@ def classify(u, cache):
     if app_id is not None:
         key = ("app", app_id)
         if key not in cache:
-            cache[key] = desktop_lookup(app_id) or (app_id, app_id, False)
+            cache[key] = desktop_lookup(app_id) or (app_id, plain_name(app_id), False)
         gid, name, terminal = cache[key]
         return gid, name, "app", not terminal
     if u.name in PAUSABLE:
@@ -246,6 +246,14 @@ def sizes(units, wanted):
         if gid in wanted:
             out[gid] = out.get(gid, 0) + u.bytes
     return out
+
+
+def plain_name(app_id):
+    """The name of an app with no .desktop entry (Chromium's web-app windows run as
+    org.chromium.Chromium): the last part of a reverse-DNS id with a capital first letter
+    ("Chromium", org.kde.konsole gives "Konsole"), else the id itself."""
+    last = app_id.rsplit(".", 1)[-1]
+    return last[:1].upper() + last[1:] if "." in app_id and last else app_id
 
 
 def short_name(group):

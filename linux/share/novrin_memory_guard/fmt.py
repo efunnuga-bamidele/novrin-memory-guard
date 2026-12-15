@@ -11,6 +11,11 @@ def size(n):
     return f"{gb(n)} GB"
 
 
+def freed(n):
+    """The size in "freeing 1.0 GB": a group under 0.05 GB reads "under 0.1 GB", not "0.0 GB"."""
+    return "under 0.1 GB" if (n or 0) < GB / 20 else size(n)
+
+
 def pct(x):
     return "unknown" if x is None else f"{round(x)}%"
 
