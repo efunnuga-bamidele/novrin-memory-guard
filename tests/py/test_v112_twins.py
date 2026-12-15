@@ -3,6 +3,8 @@ is the same app. Found on the real PC: Chrome's package installs google-chrome.d
 com.google.Chrome.desktop, and KDE starts windows under either id, so "Novrin Browser" showed twice
 and had two budgets."""
 
+from unittest import mock
+
 from fakehost import GIB, MANAGER, HostCase
 from test_cli import run
 
@@ -23,9 +25,9 @@ class TwinsCase(HostCase):
         self.host.add_unit(f"{MANAGER}/app.slice/app-com.google.Chrome-12602.scope", 2.7)
         self.host.add_unit(f"{MANAGER}/app.slice/app-google\\x2dchrome@4862896b.service", 0.4)
 
-    def entry(self, file, name, exe, hidden=False, where="data2"):
-        self.host.write(f"{where}/applications/{file}.desktop",
-                        ENTRY.format(name=name, exe=exe, extra="NoDisplay=true\n" if hidden else ""))
+    def entry(self, file, name, exe, hidden=False, where="data2", extra=""):
+        flag = (hidden if isinstance(hidden, str) else "NoDisplay=true\n") if hidden else ""
+        self.host.write(f"{where}/applications/{file}.desktop", ENTRY.format(name=name, exe=exe, extra=flag + extra))
 
 
 class Twins(TwinsCase):
@@ -57,6 +59,45 @@ class Twins(TwinsCase):
         self.entry("org.kde.dolphin", "Dolphin", "/usr/bin/dolphin", where="data2")
         self.assertIsNone(units.twin_of("org.kde.dolphin"))
 
+    def test_hidden_true_counts_as_hidden(self):
+        self.entry("google-chrome", "Novrin Browser", "/usr/bin/google-chrome-stable", hidden="Hidden=true\n")
+        self.assertEqual(units.twin_of("google-chrome"), "com.google.Chrome")
+
+    def test_a_terminal_twin_stays_a_terminal(self):
+        # review 1.1.2 #1: the twin's Categories= decide, not the hidden entry's
+        self.entry("org.kde.konsole", "Konsole", "/usr/bin/konsole", extra="Categories=Qt;KDE;System;TerminalEmulator;\n")
+        self.entry("konsole", "Konsole", "/usr/bin/konsole", hidden=True)
+        self.host.add_unit(f"{MANAGER}/app.slice/app-konsole-99.scope", 0.1)
+        self.host.add_unit(f"{MANAGER}/app.slice/app-org.kde.konsole-98.scope", 0.1)
+        konsole = by_id()["org.kde.konsole"]
+        self.assertEqual((konsole["closable"], konsole["reason"], len(konsole["units"])), (False, "terminal", 2))
+
+    def test_twin_found_by_a_case_insensitive_match_counts_in_brief(self):
+        # review 1.1.2 #2: brief resolves twins through every desktop_lookup pass, as status does
+        self.host.add_unit(f"{MANAGER}/app.slice/app-Google\\x2dChrome-77.scope", 1.0)
+        settings.save({"budgets": {"com.google.Chrome": int(3.5 * GIB)}})
+        brief = run("status", "--brief")[1][0]["overBudget"]
+        self.assertEqual(brief, ["com.google.Chrome"])
+        self.assertEqual(brief, report.status()["overBudget"])
+
+    def test_different_flatpak_apps_with_one_name_are_not_twins(self):
+        # review 1.1.2 #3: the launcher is not the program
+        self.entry("org.a.Notes", "Notes", "/usr/bin/flatpak run --branch=stable --command=notes org.a.Notes")
+        self.entry("org.b.Notes", "Notes", "/usr/bin/flatpak run --branch=stable --command=notes org.b.Notes", hidden=True)
+        self.assertIsNone(units.twin_of("org.b.Notes"))
+
+    def test_the_same_flatpak_app_under_two_ids_is_one(self):
+        self.entry("org.a.Notes", "Notes", "/usr/bin/flatpak run --branch=stable org.a.Notes")
+        self.entry("notes", "Notes", "/usr/bin/flatpak run org.a.Notes", hidden=True)
+        self.assertEqual(units.twin_of("notes"), "org.a.Notes")
+
+    def test_env_words_are_skipped_and_other_launchers_never_match(self):
+        self.entry("org.x.Edit", "Edit", "env GDK_BACKEND=x11 /usr/bin/edit")
+        self.entry("edit", "Edit", "/usr/bin/edit", hidden=True)
+        self.entry("org.y.Tool", "Tool", "/usr/bin/distrobox-enter -n box -- tool")
+        self.entry("tool", "Tool", "/usr/bin/distrobox-enter -n box -- other", hidden=True)
+        self.assertEqual((units.twin_of("edit"), units.twin_of("tool")), ("org.x.Edit", None))
+
     def test_visible_entry_is_never_moved(self):
         self.entry("google-chrome", "Novrin Browser", "/usr/bin/google-chrome-stable")  # not hidden
         self.assertIn("google-chrome", by_id())
@@ -77,6 +118,23 @@ class FoldSettings(TwinsCase):
         settings.save({"budgets": {"google-chrome": GIB}})
         daemon.fold_twins()
         self.assertEqual(settings.load()["budgets"], {"com.google.Chrome": GIB})
+
+    def test_a_budget_under_a_case_insensitive_twin_id_moves(self):
+        settings.save({"budgets": {"Google-Chrome": GIB}})
+        daemon.fold_twins()
+        self.assertEqual(settings.load()["budgets"], {"com.google.Chrome": GIB})
+
+    def test_watchdog_start_folds(self):
+        settings.save({"budgets": {"google-chrome": GIB}})
+        daemon.Guard().start()
+        self.assertEqual(settings.load()["budgets"], {"com.google.Chrome": GIB})
+
+    def test_unwritable_settings_are_left_alone(self):
+        settings.save({"budgets": {"google-chrome": GIB}})
+        with mock.patch.object(settings, "update", side_effect=OSError("read-only")):
+            daemon.fold_twins()
+        self.assertEqual(settings.load()["budgets"], {"google-chrome": GIB})
+        self.assertEqual([e for e in state.read_log(1) if e.get("action") == "settings"], [])
 
     def test_nothing_to_move_writes_nothing(self):
         settings.save({"budgets": {"com.google.Chrome": GIB}})

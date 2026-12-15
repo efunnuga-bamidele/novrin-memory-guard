@@ -85,6 +85,29 @@ def cpu_usage(u):
 
 # --- names -----------------------------------------------------------------------------------------
 
+WRAPPERS = ("flatpak", "snap", "env", "sh", "bash", "distrobox", "distrobox-enter", "toolbox", "gtk-launch",
+            "kioclient", "kioclient5", "xdg-open", "gio")
+
+
+def _program(exec_value):
+    """What an Exec= line runs, for telling apps apart: the program's file name; after `env` and its
+    VAR=value words, the program that follows; for `flatpak run`, "flatpak:<app id>". Another
+    launcher that names its app somewhere else in the line (snap, distrobox, sh -c …) gives None, so
+    two entries are never taken for one app only because they share a launcher."""
+    words = [w.strip('"').strip("'") for w in exec_value.split()]
+    if words and os.path.basename(words[0]) == "env":
+        words = words[1:]
+        while words and (words[0].startswith("-") or "=" in words[0]):
+            words = words[1:]
+    if not words:
+        return None
+    prog = os.path.basename(words[0])
+    if prog == "flatpak" and "run" in words:
+        rest = [w for w in words[words.index("run") + 1:] if not w.startswith("-") and not w.startswith("@@")]
+        return f"flatpak:{rest[0]}" if rest else None
+    return None if prog in WRAPPERS else (prog or None)
+
+
 def _desktop_fields(path):
     """(Name=, Categories= list, hidden, program) of a .desktop file's [Desktop Entry] section:
     hidden is NoDisplay=true or Hidden=true, program the file name of Exec='s first word. Spaces
@@ -106,26 +129,26 @@ def _desktop_fields(path):
         elif key in ("NoDisplay", "Hidden") and value.lower() == "true":
             hidden = True
         elif key == "Exec" and program is None:
-            first = value.split()[0].strip('"') if value.split() else ""
-            program = os.path.basename(first) or None
+            program = _program(value)
     return name, categories, hidden, program
 
 
-_VISIBLE = {}  # {"key": the folders' (path, mtime) list, "index": {(Name=, program): {file names}}}
+_INDEX = {}  # {"key": the folders' (path, mtime) list, "visible": …, "hidden": …} (see _index)
 
 
-def _visible_index():
-    """{(Name=, program): {.desktop file names}} of the visible entries in all application folders,
-    read again only when a folder's mtime changes (an app installed or removed)."""
-    dirs = [os.path.join(x, "applications") for x in env.data_dirs()]
+def _index():
+    """The application folders, read again only when a folder's mtime changes (an app installed or
+    removed): "visible" {(Name=, program): {file name: path}} of the visible entries (a file name
+    found in two folders counts once, from the first), and "hidden" the lower-case stems of the
+    hidden ones."""
     key = []
-    for d in dirs:
+    for d in [os.path.join(x, "applications") for x in env.data_dirs()]:
         try:
             key.append((d, os.stat(d).st_mtime_ns))
         except OSError:
             key.append((d, None))
-    if _VISIBLE.get("key") != key:
-        index = {}
+    if _INDEX.get("key") != key:
+        visible, hidden, seen = {}, set(), set()
         for d, mtime in key:
             if mtime is None:
                 continue
@@ -134,49 +157,48 @@ def _visible_index():
             except OSError:
                 continue
             for f in files:
-                if f.endswith(".desktop"):
-                    n, _, hid, prog = _desktop_fields(os.path.join(d, f))
-                    if n and prog and not hid:
-                        index.setdefault((n, prog), set()).add(f)
-        _VISIBLE.update(key=key, index=index)
-    return _VISIBLE["index"]
+                if not f.endswith(".desktop") or f in seen:
+                    continue
+                seen.add(f)
+                n, _, hid, prog = _desktop_fields(os.path.join(d, f))
+                if hid:
+                    hidden.add(f[:-8].lower())
+                elif n and prog:
+                    visible.setdefault((n, prog), {})[f] = os.path.join(d, f)
+        _INDEX.update(key=key, visible=visible, hidden=hidden)
+    return _INDEX
 
 
 def _visible_twin(path, name, program):
-    """The id of the one visible .desktop entry with the same Name= and the same program as the
+    """(id, path) of the one visible .desktop entry with the same Name= and the same program as the
     hidden entry at `path`, else None. Chrome's package installs google-chrome.desktop
     (NoDisplay=true) beside com.google.Chrome.desktop, and windows start under either id: one app,
     so one row, one budget. A copy of the same file in another folder is not a twin."""
     if not program:
         return None
-    found = _visible_index().get((name, program), set()) - {os.path.basename(path)}
-    return found.pop()[:-8] if len(found) == 1 else None
+    found = dict(_index()["visible"].get((name, program), {}))
+    found.pop(os.path.basename(path), None)
+    if len(found) != 1:
+        return None
+    f, p = found.popitem()
+    return f[:-8], p
 
 
 def _entry(gid, path):
-    """(id, Name=, is a terminal) for a matched .desktop file, or None when it has no Name=. A hidden
-    entry with one visible twin takes the twin's id."""
+    """(id, Name=, is a terminal, joined a twin) for a matched .desktop file, or None when it has no
+    Name=. A hidden entry with one visible twin takes the twin's id, and the twin's Categories=
+    decide whether it is a terminal."""
     name, categories, hidden, program = _desktop_fields(path)
     if not name:
         return None
     twin = _visible_twin(path, name, program) if hidden else None
-    return twin or gid, name, "TerminalEmulator" in categories
+    if twin:
+        return twin[0], name, "TerminalEmulator" in _desktop_fields(twin[1])[1], True
+    return gid, name, "TerminalEmulator" in categories, False
 
 
-def twin_of(app_id):
-    """The visible twin's id when `<app_id>.desktop` is a hidden entry that has one, else None."""
-    for d in [os.path.join(x, "applications") for x in env.data_dirs()]:
-        p = os.path.join(d, f"{app_id}.desktop")
-        if os.path.isfile(p):
-            name, _, hidden, program = _desktop_fields(p)
-            return _visible_twin(p, name, program) if hidden and name else None
-    return None
-
-
-def desktop_lookup(app_id):
-    """(desktop id, Name=, is a terminal) for an app id: exact file first, then a case-insensitive
-    '…<.id>' match, then '<anything>-<id>.desktop' (a distrobox export such as
-    aevora-claude-com.anthropic.Claude). A terminal has TerminalEmulator in Categories=."""
+def _lookup(app_id):
+    """desktop_lookup with a fourth field: True when a hidden entry gave way to its visible twin."""
     dirs = [os.path.join(d, "applications") for d in env.data_dirs()]
     for d in dirs:
         p = os.path.join(d, f"{app_id}.desktop")
@@ -207,6 +229,25 @@ def desktop_lookup(app_id):
                 if found:
                     return found
     return None
+
+
+def desktop_lookup(app_id):
+    """(desktop id, Name=, is a terminal) for an app id: exact file first, then a case-insensitive
+    '…<.id>' match, then '<anything>-<id>.desktop' (a distrobox export such as
+    aevora-claude-com.anthropic.Claude). A terminal has TerminalEmulator in Categories=. A hidden
+    entry with one visible twin gives the twin's id (see _visible_twin)."""
+    found = _lookup(app_id)
+    return found[:3] if found else None
+
+
+def twin_of(app_id):
+    """The visible twin's id when desktop_lookup resolves `app_id` through a hidden entry that has
+    one, else None. Cheap when no hidden entry's stem could match the id (the usual case)."""
+    want = app_id.lower()
+    if not any(h == want or h.endswith("." + want) or h.endswith("-" + want) for h in _index()["hidden"]):
+        return None
+    found = _lookup(app_id)
+    return found[0] if found and found[3] else None
 
 
 def desktop_entry(app_id):
