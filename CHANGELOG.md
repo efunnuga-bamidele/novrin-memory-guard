@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.3
+
+- Opening Memory Guard (the window or the panel popup) shows the dashboard straight away: a fresh
+  check-up's six tiles and their actions, without the step-by-step playback. The intro page shows
+  only if the check-up cannot run. The Check again button still plays the steps.
+- The tiles' pictures show again: the image paths were resolved from the tile's own folder, so the
+  six pictures were never found.
+- The rail's shade and edge line are drawn behind the rail, not inside it (a Column cannot place an
+  anchored child, and Qt warned each time the window opened).
+
 ## 1.1.2
 
 - An app installed under two ids is one app. Chrome's package adds a hidden `google-chrome` entry

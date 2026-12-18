@@ -83,6 +83,9 @@ done
 %{plasmoiddir}
 
 %changelog
+* Fri Dec 18 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.1.3-1
+- Opens on the dashboard; tile pictures and the rail's shade show again
+
 * Tue Dec 15 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.1.2-1
 - One row and one budget for an app installed under two ids (Chrome)
 

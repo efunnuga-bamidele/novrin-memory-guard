@@ -5,5 +5,5 @@ work before the desktop stalls, tells you which apps use the most memory (with a
 and keeps a log so any slowdown can be explained later. It runs as your own user, never as root,
 and never closes an app on its own: systemd-oomd stays the last resort.
 
-Current version: 1.1.2 (see `CHANGELOG.md`). The command and the watchdog are described in
+Current version: 1.1.3 (see `CHANGELOG.md`). The command and the watchdog are described in
 `docs/cli.md`, the design in `docs/design.md`.
