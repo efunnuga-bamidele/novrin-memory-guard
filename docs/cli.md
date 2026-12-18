@@ -54,7 +54,7 @@ Test seams (environment): `NOVRIN_MG_PROC` (default `/proc`), `NOVRIN_MG_SYS` (d
 
 ```json
 {
-  "version": "1.1.2",
+  "version": "1.1.3",
   "time": "2026-12-14T19:20:00+00:00",
   "level": "ok",
   "memory": {"total": 16000000000, "available": 3600000000, "used": 12400000000},

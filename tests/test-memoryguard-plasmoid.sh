@@ -479,5 +479,44 @@ else
     echo "skip qmllint (not installed)"
 fi
 
+# 1.1.3: opening the window or the popup lands on the dashboard (an instant check-up, no playback),
+# not the intro; the button's own check-up still plays step by step.
+grep -qF 'onViewOpenChanged: if (viewOpen && phase !== "check") startCheck(true)' "${UI}/main.qml" \
+    && grep -qF 'if (viewOpen) startCheck(true);' "${UI}/main.qml" \
+    && grep -qF '} else if (root.reducedMotion || instant === true) {' "${UI}/main.qml" \
+    && grep -qF 'view.store.startCheck()' "${UI}/FullView.qml"
+result "opening the view shows the dashboard at once; the Check button still plays the steps" $?
+# 1.1.3: image paths are resolved in FullView, so kit/Tile.qml does not look in ui/kit/../images.
+ok=0
+grep -qE 'emblem: "\.\./images/|source: "\.\./images/' "${UI}/FullView.qml" && ok=1
+grep -qF 'emblem: Qt.resolvedUrl("../images/" + modelData.id + ".svg")' "${UI}/FullView.qml" || ok=1
+result "tile emblems and the hero are resolved against FullView (contents/images)" "${ok}"
+# 1.1.3: no anchored child inside a Column or Row (Qt ignores the layout and warns).
+python3 - "${UI}" <<'PY'
+import os, re, sys
+bad = []
+for root, _, files in os.walk(sys.argv[1]):
+    for f in files:
+        if not f.endswith(".qml"): continue
+        lines = open(os.path.join(root, f), encoding="utf-8").read().split("\n")
+        stack = []  # (type, depth)
+        depth = 0
+        for n, line in enumerate(lines, 1):
+            code = line.split("//")[0]
+            m = re.match(r"\s*(?:[A-Za-z.]+\.)?([A-Z]\w*)\s*\{", code)
+            if m:
+                parent = stack[-1][0] if stack else None
+                rest = code[m.end():]
+                if parent in ("Column", "Row") and re.search(r"anchors\.(fill|centerIn)", rest):
+                    bad.append(f"{f}:{n}")
+                stack.append((m.group(1), depth))
+            depth += code.count("{") - code.count("}")
+            while stack and depth <= stack[-1][1]:
+                stack.pop()
+print("\n".join("     anchored child of a Column/Row: " + b for b in bad))
+sys.exit(1 if bad else 0)
+PY
+result "no item fills or centres itself inside a Column or Row" $?
+
 echo "${pass} passed, ${fail} failed"
 [[ ${fail} -eq 0 ]]

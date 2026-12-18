@@ -45,6 +45,14 @@ Item {
 
     Kit.Backdrop { anchors.fill: parent }
 
+    // The rail's shade and its edge line sit behind the rail, not in it: a Column cannot lay out an
+    // anchored child (1.1.3).
+    Rectangle {
+        visible: view.hasRail
+        anchors.fill: rail
+        color: Qt.rgba(4 / 255, 7 / 255, 22 / 255, 0.28)
+        Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Qt.rgba(1, 1, 1, 0.06) }
+    }
     Column {  // the rail
         id: rail
         visible: view.hasRail
@@ -52,8 +60,6 @@ Item {
         anchors.top: parent.top; anchors.bottom: parent.bottom
         topPadding: 16
         spacing: 8
-        Rectangle { anchors.fill: parent; color: Qt.rgba(4 / 255, 7 / 255, 22 / 255, 0.28); z: -1
-            Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Qt.rgba(1, 1, 1, 0.06) } }
         Repeater {
             model: [
                 { name: i18n("Check-up"), icon: "view-statistics-symbolic", tile: -1 },
@@ -92,7 +98,7 @@ Item {
             Image {
                 Layout.preferredWidth: Math.min(280, page.height * 0.9)
                 Layout.preferredHeight: Layout.preferredWidth
-                source: "../images/emblem.svg"
+                source: Qt.resolvedUrl("../images/emblem.svg")
                 sourceSize.width: 280; sourceSize.height: 280
                 Accessible.ignored: true
             }
@@ -192,7 +198,7 @@ Item {
                     name: modelData.name
                     verb: modelData.verb
                     colors: modelData.c
-                    emblem: "../images/" + modelData.id + ".svg"
+                    emblem: Qt.resolvedUrl("../images/" + modelData.id + ".svg")  // resolved here, not in kit/Tile.qml (1.1.3)
                     phase: view.tileState(index)
                     highlighted: view.highlight === index
                     steps: modelData.id === "apps" ? Logic.appSteps(info.steps, view.groups) : info.steps

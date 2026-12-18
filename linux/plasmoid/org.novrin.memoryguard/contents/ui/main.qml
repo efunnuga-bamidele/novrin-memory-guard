@@ -102,7 +102,8 @@ PlasmoidItem {
     }
 
     // --- Check-up ---
-    function startCheck() {
+    // instant: no step-by-step playback, the results show at once (opening the view, 1.1.3).
+    function startCheck(instant) {
         if (phase === "check") return;
         events = [];
         shown = 0;
@@ -114,11 +115,14 @@ PlasmoidItem {
             if (root.events.length === 0) {
                 root.checkError = errorOf(answer, i18n("The check-up could not run."));
                 root.phase = "idle";
-            } else if (root.reducedMotion) {
+            } else if (root.reducedMotion || instant === true) {
                 root.shown = root.events.length;  // no waits between steps; the order is kept
             }
         });
     }
+    // Opening the window or the popup shows the dashboard (the check-up's results), fresh each
+    // time, not the intro page; the intro stays only when the check-up cannot run (1.1.3).
+    onViewOpenChanged: if (viewOpen && phase !== "check") startCheck(true)
     // Stop: the playback ends and a check still running is stopped (its source is let go, which
     // ends the process).
     function stopCheck() {
@@ -237,7 +241,10 @@ PlasmoidItem {
         onTriggered: root.refreshBrief()
     }
     onExpandedChanged: if (root.expanded) refreshStatus()
-    Component.onCompleted: refreshStatus()  // once, for the tray icon's state
+    Component.onCompleted: {
+        refreshStatus();  // once, for the tray icon's state
+        if (viewOpen) startCheck(true);  // a window (plasmawindowed) is open from the start
+    }
 
     compactRepresentation: MouseArea {
         hoverEnabled: true
