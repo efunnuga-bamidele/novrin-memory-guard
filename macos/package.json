@@ -1,0 +1,41 @@
+{
+  "name": "novrin-memory-guard-mac",
+  "productName": "Novrin Memory Guard",
+  "version": "1.2.0",
+  "description": "Novrin Memory Guard for Mac",
+  "main": "src/main.js",
+  "license": "MIT",
+  "author": "Novrin",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/",
+    "dist:mac": "electron-builder --mac dmg --universal --publish never"
+  },
+  "build": {
+    "appId": "org.novrin.memoryguard.mac",
+    "productName": "Novrin Memory Guard",
+    "files": [
+      "src/**"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "mac": {
+      "identity": "-",
+      "hardenedRuntime": false,
+      "category": "public.app-category.utilities",
+      "icon": "../brand/novrin-memory-guard-icon-512.png",
+      "extendInfo": {
+        "LSUIElement": true,
+        "NSAppleEventsUsageDescription": "Novrin Memory Guard asks an app to quit when you choose Quit."
+      }
+    },
+    "dmg": {
+      "artifactName": "novrin-memory-guard-${version}-${arch}.dmg"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}

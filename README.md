@@ -7,3 +7,34 @@ and never closes an app on its own: systemd-oomd stays the last resort.
 
 Current version: 1.1.3 (see `CHANGELOG.md`). The command and the watchdog are described in
 `docs/cli.md`, the design in `docs/design.md`.
+
+## Mac
+
+Install it from Novrin Store, or download the `.dmg` from the release page
+(`-universal.dmg`, for Apple Silicon and Intel Macs).
+
+The first time you open it, macOS says it can't check the developer. Open System Settings, then
+Privacy & Security, and click Open Anyway (on older macOS, right-click the app and choose Open). You
+only need to do this once.
+
+It lives in the menu bar and watches macOS's own memory pressure level, plus free memory and swap.
+Five tiles show where you stand: memory, apps, swap, safety and history.
+
+It lists the apps using the most memory, grouped by app, with a Quit button that asks you to confirm
+first. It never quits anything by itself, never offers terminals or system apps, and never touches
+other users' processes. It warns you about low memory, apps that keep growing and apps over the
+budget you set, and each warning has a Mute button. The log lives in
+`~/Library/Application Support/Novrin Memory Guard/`.
+
+It differs from the Linux version in three ways:
+
+- It does not pause background work. The Linux version freezes indexing and Shield scans; macOS has
+  no safe equivalent for a normal app.
+- It says "Quit" where Linux says "Close".
+- It reads the macOS pressure level instead of PSI.
+
+To build it yourself:
+
+```
+cd macos && npm ci && npm test && npm run dist:mac
+```

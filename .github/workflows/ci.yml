@@ -62,3 +62,15 @@ jobs:
           name: novrin-memory-guard-rpm
           path: dist/*.noarch.rpm
           if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: macos/package-lock.json
+      - name: Install and test
+        run: cd macos && npm ci && npm test
