@@ -12,13 +12,14 @@ const DIR = path.join(os.homedir(), 'Library', 'Application Support', 'Novrin Me
 const UID = process.getuid();
 const run = (cmd, args) => new Promise((res) => execFile(cmd, args, { timeout: 10000 }, (e, out) => res(e ? null : out)));
 const bundleId = apps.bundleIds();
+const PS_ARGS = ['-axo', 'pid=,ppid=,uid=,rss=,comm='];
 
 let tray, win, samples = [], watch = {}, last = null;
 
 async function status() {
   const [sys, vm, ps] = await Promise.all([
     run('/usr/sbin/sysctl', ['hw.memsize', 'vm.swapusage', 'kern.memorystatus_vm_pressure_level']),
-    run('/usr/bin/vm_stat', []), run('/bin/ps', ['-axo', 'pid=,ppid=,uid=,rss=,comm='])]);
+    run('/usr/bin/vm_stat', []), run('/bin/ps', PS_ARGS)]);
   const s = core.parseSysctl(sys);
   const mem = core.memory(s['hw.memsize'], core.parseVmStat(vm));
   const pressureLevel = core.pressureWord(s['kern.memorystatus_vm_pressure_level']);
@@ -53,27 +54,13 @@ async function tick() {
 }
 const view = (st) => ({ ...st, all: undefined, check: core.check(st), explain: core.explain(core.readLog(DIR, 7)) });
 
-/** Asks the app to quit (Apple Event by bundle id, or SIGTERM for a plain process), after a confirm.
- * Re-reads the processes first so only the person's own, still-running, closable group is touched. */
-async function quit(id) {
-  const st = await status();
-  const g = st.all.find((x) => x.id === id);
-  if (!g) return { ok: false, error: 'No app with that name is running.' };
-  if (g.reason === 'terminal') return { ok: false, error: `${g.name} cannot be quit from Memory Guard: quitting a terminal ends everything running in it.` };
-  if (!g.closable) return { ok: false, error: `${g.name} cannot be quit from Memory Guard.` };
-  const { response } = await dialog.showMessageBox(win, { type: 'question', buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1,
-    message: `Quit ${g.name}?`, detail: `${g.name} is asked to quit, freeing ${core.freed(g.bytes)}. It may ask to save your work.` });
-  if (response !== 0) return { ok: false, error: null };
-  let ok;
-  const bid = g.bundle && bundleId(g.bundle);
-  if (bid) ok = (await run('/usr/bin/osascript', ['-e', `tell application id "${bid}" to quit`])) !== null;
-  else {
-    ok = true;
-    for (const pid of g.pids) { try { process.kill(pid, 'SIGTERM'); } catch { ok = false; } }
-  }
-  if (!ok) return { ok: false, error: `${g.name} did not quit.` };
-  core.action(DIR, 'close', `Quit ${g.name}, freeing ${core.freed(g.bytes)}.`, { group: g.id, freed: g.bytes });
-  return { ok: true };
+/** Quit after a confirm; see apps.quit for what may be touched and how. */
+function quit(id) {
+  return apps.quit(id, { ps: () => run('/bin/ps', PS_ARGS), uid: UID, idOf: bundleId, run,
+    confirm: async (g) => (await dialog.showMessageBox(win, { type: 'question', buttons: ['Quit', 'Cancel'], defaultId: 1,
+      cancelId: 1, message: `Quit ${g.name}?`,
+      detail: `${g.name} is asked to quit, freeing ${core.freed(g.bytes)}. It may ask to save your work.` })).response === 0,
+    log: (what, g) => core.action(DIR, 'close', what, { group: g.id, freed: g.bytes }) });
 }
 
 function icon(dot) {
