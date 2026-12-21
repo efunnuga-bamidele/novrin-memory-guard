@@ -3,23 +3,15 @@
 // warns, and quits an app only when the person confirms it. Never touches other users' or system processes.
 const { app, Tray, BrowserWindow, Menu, Notification, ipcMain, dialog, nativeImage } = require('electron');
 const { execFile } = require('child_process');
-const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const core = require('./core');
+const apps = require('./apps');
 
 const DIR = path.join(os.homedir(), 'Library', 'Application Support', 'Novrin Memory Guard');
 const UID = process.getuid();
 const run = (cmd, args) => new Promise((res) => execFile(cmd, args, { timeout: 10000 }, (e, out) => res(e ? null : out)));
-const ids = new Map();
-function bundleId(bundle) {
-  if (!ids.has(bundle)) {
-    let id = null;
-    try { id = (fs.readFileSync(path.join(bundle, 'Contents', 'Info.plist'), 'utf8').match(/<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)</) || [])[1] || null; } catch { /* binary plist */ }
-    ids.set(bundle, id && core.ID_RE.test(id) ? id : null);
-  }
-  return ids.get(bundle);
-}
+const bundleId = apps.bundleIds();
 
 let tray, win, samples = [], watch = {}, last = null;
 
