@@ -21,7 +21,8 @@
       "output": "dist"
     },
     "mac": {
-      "identity": null,
+      "identity": "-",
+      "hardenedRuntime": false,
       "category": "public.app-category.utilities",
       "icon": "../brand/novrin-memory-guard-icon-512.png",
       "extendInfo": {
