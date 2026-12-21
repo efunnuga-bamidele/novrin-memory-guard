@@ -10,8 +10,8 @@ Current version: 1.1.3 (see `CHANGELOG.md`). The command and the watchdog are de
 
 ## Mac
 
-Install it from Novrin Store, or download the `.dmg` from the release page: `-arm64` for Apple
-Silicon, `-x64` for Intel.
+Install it from Novrin Store, or download the `.dmg` from the release page
+(`-universal.dmg`, for Apple Silicon and Intel Macs).
 
 The first time you open it, macOS says it can't check the developer. Open System Settings, then
 Privacy & Security, and click Open Anyway (on older macOS, right-click the app and choose Open). You

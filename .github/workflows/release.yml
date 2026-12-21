@@ -122,7 +122,7 @@ jobs:
         run: |
           version="$(cat VERSION)"
           rpm="novrin-memory-guard-${version}-1.noarch.rpm"
-          dmgs=("novrin-memory-guard-${version}-arm64.dmg" "novrin-memory-guard-${version}-x64.dmg")
+          dmgs=("novrin-memory-guard-${version}-universal.dmg")
           for f in "${dmgs[@]}"; do
             [[ -f "dist/${f}" ]] || { echo "::error::dist/${f} is missing"; exit 1; }
           done
