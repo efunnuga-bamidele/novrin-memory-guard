@@ -83,6 +83,9 @@ done
 %{plasmoiddir}
 
 %changelog
+* Mon Dec 21 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.2.0-1
+- Memory Guard for Mac (Apple Silicon and Intel)
+
 * Fri Dec 18 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.1.3-1
 - Opens on the dashboard; tile pictures and the rail's shade show again
 

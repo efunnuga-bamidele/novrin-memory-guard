@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
 - Memory Guard for Mac: a menu-bar app (Electron, Apple Silicon and Intel .dmg files) that watches
   macOS's own memory pressure level plus free memory and swap. Five tiles: memory, apps, swap, safety
@@ -13,6 +13,7 @@
 - Unlike the Linux version, it does not pause background work (macOS has no safe equivalent for a
   normal app), says "Quit" instead of "Close", and uses the macOS pressure level instead of PSI.
 - The app is signed ad hoc, so macOS asks you to open it once from Privacy & Security.
+- The Mac window moves like the Linux widget: a check-up that lights each tile in turn, an animated memory gauge, moving app bars and a 7-day memory graph.
 
 ## 1.1.3
 
