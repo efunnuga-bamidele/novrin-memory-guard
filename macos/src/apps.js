@@ -25,25 +25,37 @@ function bundleIds(read = plutil) {
 }
 
 /** Asks the app with group id `id` to quit, after the person confirms: an Apple Event by bundle id, else
- * SIGTERM to the group's own pids. The processes are read again first, so only the person's own,
- * still-running, closable group is touched. Terminals and system apps are refused.
- * deps: ps() -> `ps -axo pid=,ppid=,uid=,rss=,comm=` text, uid, idOf(bundle), confirm(group) -> bool,
- * run(cmd, args) -> output or null, kill(pid, signal), log(what, group). */
-async function quit(id, { ps, uid, idOf = () => null, confirm, run, kill = process.kill.bind(process), log = () => {} }) {
-  const g = core.groups(core.parsePs(await ps()), uid, idOf).find((x) => x.id === id);
+ * SIGTERM to the group's own pids. The confirm can wait a long time, so the processes are read again
+ * after it, and only pids still running with the same parent, program and start time as the person
+ * saw are signalled (a pid may have been reused). Terminals, system processes and anything not run from
+ * an app are refused.
+ * deps: ps() -> `ps -axo pid=,ppid=,uid=,rss=,lstart=,comm=` text, uid, idOf(bundle), confirm(group) -> bool,
+ * run(cmd, args) -> output or null, kill(pid, signal), log(what, group), selfPid. */
+async function quit(id, { ps, uid, idOf = () => null, confirm, run, kill = process.kill.bind(process), log = () => {}, selfPid = process.pid }) {
+  const before = core.parsePs(await ps());
+  const g = core.groups(before, uid, idOf, selfPid).find((x) => x.id === id);
   if (!g) return { ok: false, error: 'No app with that name is running.' };
   if (g.reason === 'terminal') return { ok: false, error: `${g.name} cannot be quit from Memory Guard: quitting a terminal ends everything running in it.` };
   if (!g.closable) return { ok: false, error: `${g.name} cannot be quit from Memory Guard.` };
   if (!(await confirm(g))) return { ok: false, error: null };
-  let ok;
   const bid = g.bundle && idOf(g.bundle);
-  if (bid) ok = (await run('/usr/bin/osascript', ['-e', `tell application id "${bid}" to quit`])) !== null;
-  else {
-    ok = true;
-    for (const pid of g.pids) { try { kill(pid, 'SIGTERM'); } catch { ok = false; } }
+  if (bid) {
+    if ((await run('/usr/bin/osascript', ['-e', `tell application id "${bid}" to quit`])) === null) return { ok: false, error: `${g.name} did not quit.` };
+  } else {
+    const was = new Map(before.filter((p) => g.pids.includes(p.pid)).map((p) => [p.pid, p]));
+    const now = new Map(core.parsePs(await ps()).map((p) => [p.pid, p]));
+    const same = [...was.values()].filter((p) => {
+      const q = now.get(p.pid);
+      return q && q.ppid === p.ppid && q.comm === p.comm && q.start === p.start;
+    });
+    if (!same.length) return { ok: false, error: `${g.name} is no longer running.` };
+    let failed = 0;
+    for (const p of same) {
+      try { kill(p.pid, 'SIGTERM'); } catch (e) { if (!e || e.code !== 'ESRCH') failed++; } // ESRCH: it just exited
+    }
+    if (failed) return { ok: false, error: `${g.name} did not quit.` };
   }
-  if (!ok) return { ok: false, error: `${g.name} did not quit.` };
-  log(`Quit ${g.name}, freeing ${core.freed(g.bytes)}.`, g);
+  log(`Asked ${g.name} to quit.`, g);
   return { ok: true };
 }
 

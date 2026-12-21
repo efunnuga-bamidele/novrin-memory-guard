@@ -54,30 +54,73 @@ function harness(psText, { confirmed = true, ids = {} } = {}) {
   return { deps, calls };
 }
 
-test('quit: SIGTERM reaches only the chosen group\'s own pid, after the confirm', async () => {
+const T0 = 'Mon Dec 21 10:00:00 2026';
+const FAKE = '/Applications/Fake.app/Contents/MacOS/Fake'; // an app with no bundle id: the SIGTERM path
+
+test('quit: SIGTERM reaches only the chosen app\'s own pid, after the confirm', async () => {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   const exited = new Promise((res) => child.on('exit', (code, signal) => res(signal)));
   try {
-    const line = execFileSync('/bin/ps', ['-o', 'pid=,ppid=,uid=,rss=,comm=', '-p', String(child.pid)], { encoding: 'utf8' }).trim();
-    const comm = line.split(/\s+/).slice(4).join(' ');
-    const { deps, calls } = harness(`${line}\n${decoys(comm)}\n`);
+    const line = `${child.pid} 1 ${UID} 4096 ${T0} ${FAKE}`;
+    const other = [`999991 1 ${UID + 1} 4096 ${T0} ${FAKE}`, // same program, another user
+      `999992 1 ${UID} 8192 ${T0} /Applications/Decoy.app/Contents/MacOS/Decoy`,
+      `999993 999992 ${UID} 4096 ${T0} /opt/example/bin/tool`].join('\n'); // a plain program started by another app: counts with that app
+    const { deps, calls } = harness(`${line}\n${other}\n`);
     deps.own = child.pid;
-    assert.deepEqual(await apps.quit(`process:${comm}`, deps), { ok: true });
-    assert.deepEqual(calls.confirmed, [`process:${comm}`]);
+    assert.deepEqual(await apps.quit('Fake', deps), { ok: true });
+    assert.deepEqual(calls.confirmed, ['Fake']);
     assert.deepEqual(calls.signalled, [[child.pid, 'SIGTERM']]);
     assert.deepEqual(calls.ran, []);
-    assert.equal(calls.logged.length, 1);
+    assert.deepEqual(calls.logged, ['Asked Fake to quit.']);
     assert.equal(await exited, 'SIGTERM');
   } finally { if (child.exitCode == null && child.signalCode == null) child.kill('SIGKILL'); }
 });
 
+test('quit: after the confirm, a pid that now has another program or start time is not signalled', async () => {
+  const row = (pid, ppid, start, comm) => `${pid} ${ppid} ${UID} 4096 ${start} ${comm}`;
+  const first = [row(999981, 1, T0, FAKE), row(999982, 999981, T0, `${FAKE} Helper`), row(999983, 999981, T0, `${FAKE} Gpu`)].join('\n');
+  for (const [name, second] of [
+    ['other program', [row(999981, 1, T0, FAKE), row(999982, 999981, T0, '/usr/bin/other'), row(999983, 999981, T0, `${FAKE} Gpu`)]],
+    ['other start time', [row(999981, 1, T0, FAKE), row(999982, 999981, 'Mon Dec 21 11:30:00 2026', `${FAKE} Helper`), row(999983, 999981, T0, `${FAKE} Gpu`)]],
+    ['other parent', [row(999981, 1, T0, FAKE), row(999982, 1, T0, `${FAKE} Helper`), row(999983, 999981, T0, `${FAKE} Gpu`)]],
+    ['gone', [row(999981, 1, T0, FAKE), row(999983, 999981, T0, `${FAKE} Gpu`)]],
+  ]) {
+    const reads = [first, second.join('\n')];
+    const { deps, calls } = harness(first);
+    deps.ps = async () => reads.shift() ?? second.join('\n');
+    assert.deepEqual(await apps.quit('Fake', deps), { ok: true }, name);
+    assert.deepEqual(calls.signalled, [[999981, 'SIGTERM'], [999983, 'SIGTERM']], name);
+  }
+  const { deps, calls } = harness(first);
+  const reads = [first, ''];
+  deps.ps = async () => reads.shift();
+  assert.deepEqual(await apps.quit('Fake', deps), { ok: false, error: 'Fake is no longer running.' });
+  assert.deepEqual(calls.signalled, []);
+});
+
+test('quit: a pid that exited meanwhile (ESRCH) is skipped; any other signal error is a failure', async () => {
+  const text = `999981 1 ${UID} 4096 ${T0} ${FAKE}\n999982 999981 ${UID} 4096 ${T0} ${FAKE} Helper\n`;
+  const fails = (code) => (pid) => { if (pid === 999981) { const e = new Error(code); e.code = code; throw e; } };
+  let { deps, calls } = harness(text);
+  const sent = [];
+  deps.kill = (pid, sig) => { sent.push(pid); fails('ESRCH')(pid); };
+  assert.deepEqual(await apps.quit('Fake', deps), { ok: true });
+  assert.deepEqual(sent, [999981, 999982]);
+  assert.deepEqual(calls.logged, ['Asked Fake to quit.']);
+  ({ deps, calls } = harness(text));
+  deps.kill = (pid) => fails('EPERM')(pid);
+  assert.deepEqual(await apps.quit('Fake', deps), { ok: false, error: 'Fake did not quit.' });
+  assert.deepEqual(calls.logged, []);
+});
+
 test('quit: nothing is signalled when cancelled, for terminals, system processes or a gone app', async () => {
-  const ps = decoys('/opt/example/bin/tool');
+  const ps = `${decoys('/opt/example/bin/tool')}\n999997 1 ${UID} 4096 /opt/example/bin/mine`;
   for (const [id, confirmed, error] of [
     ['process:/opt/example/bin/tool', true, 'No app with that name is running.'], // only other users' and others' children
     ['Decoy', false, null],
     ['Terminal', true, 'Terminal cannot be quit from Memory Guard: quitting a terminal ends everything running in it.'],
     ['process:/usr/libexec/decoyd', true, 'decoyd cannot be quit from Memory Guard.'],
+    ['process:/opt/example/bin/mine', true, 'mine cannot be quit from Memory Guard.'], // not run from an app: listed, not closable
   ]) {
     const { deps, calls } = harness(ps, { confirmed });
     assert.deepEqual(await apps.quit(id, deps), { ok: false, error }, id);

@@ -39,7 +39,7 @@ test('level: macOS pressure raised by the free-memory rules', () => {
 });
 
 test('groups: helpers join their app, terminals keep their children, other users and self are left out', () => {
-  const g = core.groups(core.parsePs(fx('ps.txt')), 501, (b) => (b.includes('Chrome') ? 'com.google.Chrome' : null));
+  const g = core.groups(core.parsePs(fx('ps.txt')), 501, (b) => (b.includes('Chrome') ? 'com.google.Chrome' : null), 990);
   const by = Object.fromEntries(g.map((x) => [x.id, x]));
   assert.equal(by['com.google.Chrome'].bytes, 3500000 * 1024);
   assert.deepEqual(by['com.google.Chrome'].pids, [700, 701]);
@@ -50,9 +50,40 @@ test('groups: helpers join their app, terminals keep their children, other users
   assert.deepEqual(by.Terminal.pids, [800, 802, 803]);
   assert.equal(by.Finder.kind, 'service');
   assert.equal(by.Finder.closable, false);
-  assert.equal(by['process:/opt/homebrew/bin/redis-server'].closable, true);
+  assert.equal(by['process:/opt/homebrew/bin/redis-server'].closable, false); // listed for information only
+  assert.equal(by['process:/opt/homebrew/bin/redis-server'].reason, 'service');
+  assert.equal(by['process:/usr/local/bin/thing'], undefined);
   assert.ok(!g.some((x) => x.name === 'Slack' || x.name === 'Novrin Memory Guard' || x.name === 'launchd'));
   assert.equal(core.shortName(by['com.google.Chrome']), 'Chrome');
+});
+
+test('groups: Memory Guard is left out by pid with its children, whatever its name; terminals are known by bundle id', () => {
+  const ps = [
+    '10 1 501 100 /Applications/Renamed Guard.app/Contents/MacOS/Renamed Guard',
+    '11 10 501 100 /Applications/Renamed Guard.app/Contents/Frameworks/H.app/Contents/MacOS/H',
+    '20 1 501 100 /Applications/Novrin Memory Guard.app/Contents/MacOS/Novrin Memory Guard',
+    '30 1 501 100 /Applications/Cool Shell.app/Contents/MacOS/Cool Shell',
+  ].join('\n');
+  const ids = { '/Applications/Cool Shell.app': 'com.mitchellh.ghostty' };
+  const g = core.groups(core.parsePs(ps), 501, (b) => ids[b] || null, 10);
+  assert.deepEqual(g.map((x) => x.name).sort(), ['Cool Shell', 'Novrin Memory Guard']);
+  assert.equal(g.find((x) => x.name === 'Cool Shell').reason, 'terminal');
+  assert.equal(g.find((x) => x.name === 'Cool Shell').closable, false);
+});
+
+test('ps lines with a start time keep it; lines without one still parse', () => {
+  const [a, b] = core.parsePs('  5   1 501 2048 Mon Dec  1 09:05:00 2026 /Applications/X.app/Contents/MacOS/X\n6 1 501 1 /bin/y');
+  assert.equal(a.start, 'Mon Dec 1 09:05:00 2026');
+  assert.equal(a.comm, '/Applications/X.app/Contents/MacOS/X');
+  assert.equal(b.start, '');
+  assert.equal(b.comm, '/bin/y');
+});
+
+test('a settings change from the window cannot undo a mute made elsewhere', () => {
+  const onDisk = core.cleanSettings({ muted: ['a', 'b'] }); // b was muted from a notification; the window still shows only a
+  assert.deepEqual(core.applyChange(onDisk, { unmute: 'a' }).muted, ['b']);
+  assert.deepEqual(core.applyChange(onDisk, { warnLow: false }).muted, ['a', 'b']);
+  assert.deepEqual(core.applyChange(onDisk, { muted: ['a'] }).muted, ['a', 'b']); // a whole stale list is ignored
 });
 
 test('budgets mark groups over', () => {

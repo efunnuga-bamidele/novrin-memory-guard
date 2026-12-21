@@ -84,12 +84,13 @@ function level(mem, pressure) {
 }
 
 // --- apps (units.py, for processes) -----------------------------------------------------------------
-/** `ps -axo pid=,ppid=,uid=,rss=,comm=` -> [{pid, ppid, uid, bytes, comm}] (rss is KiB). */
+/** `ps -axo pid=,ppid=,uid=,rss=,lstart=,comm=` -> [{pid, ppid, uid, bytes, start, comm}] (rss is KiB;
+ * start is the process start time as ps prints it, '' when the line has none). */
 function parsePs(text) {
   const out = [];
   for (const line of (text || '').split('\n')) {
-    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/);
-    if (m) out.push({ pid: +m[1], ppid: +m[2], uid: +m[3], bytes: +m[4] * 1024, comm: m[5].trim() });
+    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(?:([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d\d:\d\d:\d\d\s+\d{4})\s+)?(.+)$/);
+    if (m) out.push({ pid: +m[1], ppid: +m[2], uid: +m[3], bytes: +m[4] * 1024, start: (m[5] || '').replace(/\s+/g, ' '), comm: m[6].trim() });
   }
   return out;
 }
@@ -107,14 +108,21 @@ const isSystemPath = (p) => !p.startsWith('/') || SYSTEM_PREFIXES.some((s) => p.
 // Terminals are never offered for closing: quitting one ends everything running in it.
 const TERMINALS = new Set(['Terminal', 'iTerm', 'iTerm2', 'Ghostty', 'kitty', 'Alacritty', 'WezTerm', 'Warp',
   'Hyper', 'Tabby', 'Rio']);
-const SELF = 'Novrin Memory Guard';
+const TERMINAL_IDS = new Set(['com.apple.Terminal', 'com.googlecode.iterm2', 'dev.warp.Warp-Stable', 'net.kovidgoyal.kitty',
+  'org.alacritty', 'com.github.wez.wezterm', 'co.zeit.hyper', 'com.mitchellh.ghostty', 'dev.commandline.waveterm',
+  'com.termius-dmg.mac']);
 
 /** Groups the user's processes by app, largest first. Each process joins the nearest ancestor (by ppid)
  * that runs from an app bundle, so helpers and anything started from an app (a terminal's shells) count
- * with it. Other users' processes are never listed; system processes are listed but never closable;
- * Memory Guard itself is never listed. `idOf(bundlePath)` gives a bundle id or null. */
-function groups(procs, uid, idOf = () => null) {
+ * with it. Other users' processes are never listed; system processes and processes outside an app
+ * bundle are listed for information but never closable (as in Linux units.classify); Memory Guard itself
+ * (`selfPid` and its descendants) is never listed. `idOf(bundlePath)` gives a bundle id or null. */
+function groups(procs, uid, idOf = () => null, selfPid = null) {
   const byPid = new Map(procs.map((p) => [p.pid, p]));
+  const isSelf = (p) => {
+    for (let q = p, n = 0; q && n < 64; q = byPid.get(q.ppid), n++) if (q.pid === selfPid) return true;
+    return false;
+  };
   const own = (p) => {
     for (let q = p, n = 0; q && n < 64; q = byPid.get(q.ppid), n++) {
       const b = bundleOf(q.comm);
@@ -125,15 +133,15 @@ function groups(procs, uid, idOf = () => null) {
   };
   const by = new Map();
   for (const p of procs) {
-    if (p.uid !== uid) continue;
+    if (p.uid !== uid || (selfPid != null && isSelf(p))) continue;
     const bundle = own(p);
     let g;
     if (bundle) {
       const name = path.basename(bundle, '.app');
-      if (name === SELF) continue;
       const system = isSystemPath(bundle);
-      const terminal = TERMINALS.has(name);
-      const id = idOf(bundle) || name.replace(/[^A-Za-z0-9._@+-]/g, '-');
+      const bid = idOf(bundle);
+      const terminal = TERMINAL_IDS.has(bid) || TERMINALS.has(name);
+      const id = bid || name.replace(/[^A-Za-z0-9._@+-]/g, '-');
       const kind = system ? 'service' : 'app';
       const closable = !system && !terminal;
       g = by.get(id) || { id, name, kind, bundle, bytes: 0, pids: [], closable,
@@ -143,7 +151,7 @@ function groups(procs, uid, idOf = () => null) {
       const system = isSystemPath(p.comm);
       const id = `process:${p.comm}`;
       g = by.get(id) || { id, name, kind: system ? 'service' : 'process', bundle: null, exe: p.comm, bytes: 0,
-        pids: [], closable: !system, reason: system ? 'service' : null };
+        pids: [], closable: false, reason: 'service' };
     }
     g.bytes += p.bytes;
     g.pids.push(p.pid);
@@ -192,6 +200,14 @@ function cleanSettings(data) {
 function loadSettings(dir) {
   try { return cleanSettings(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'))); }
   catch { return cleanSettings({}); }
+}
+/** Applies one change from the window to the settings just read from disk. The window never sends a whole
+ * muted list (it may be stale: a notification can mute an app meanwhile); it sends `unmute: id`. */
+function applyChange(s, change) {
+  const { unmute, muted, ...rest } = change || {};
+  const out = { ...s, ...rest };
+  if (typeof unmute === 'string') out.muted = s.muted.filter((id) => id !== unmute);
+  return out;
 }
 function saveSettings(dir, data) {
   const clean = cleanSettings(data);
@@ -392,5 +408,5 @@ function explain(entries) {
 
 module.exports = { GB, gb, size, freed, pct, plural, join, parseSysctl, parseVmStat, parseSwapUsage, memory,
   pressureWord, level, parsePs, bundleOf, isSystemPath, groups, shortName, budgeted, ID_RE, cleanSettings,
-  loadSettings, saveSettings, isoTime, appendLog, readLog, action, LOG_LIMIT, record, grew, annotate, growing,
+  loadSettings, applyChange, saveSettings, isoTime, appendLog, readLog, action, LOG_LIMIT, record, grew, annotate, growing,
   warnings, history, TILES, check, explain };

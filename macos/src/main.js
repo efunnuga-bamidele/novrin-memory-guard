@@ -10,9 +10,9 @@ const apps = require('./apps');
 
 const DIR = path.join(os.homedir(), 'Library', 'Application Support', 'Novrin Memory Guard');
 const UID = process.getuid();
-const run = (cmd, args) => new Promise((res) => execFile(cmd, args, { timeout: 10000 }, (e, out) => res(e ? null : out)));
+const run = (cmd, args, timeout = 10000) => new Promise((res) => execFile(cmd, args, { timeout }, (e, out) => res(e ? null : out)));
 const bundleId = apps.bundleIds();
-const PS_ARGS = ['-axo', 'pid=,ppid=,uid=,rss=,comm='];
+const PS_ARGS = ['-axo', 'pid=,ppid=,uid=,rss=,lstart=,comm='];
 
 let tray, win, samples = [], watch = {}, last = null;
 
@@ -23,7 +23,7 @@ async function status() {
   const s = core.parseSysctl(sys);
   const mem = core.memory(s['hw.memsize'], core.parseVmStat(vm));
   const pressureLevel = core.pressureWord(s['kern.memorystatus_vm_pressure_level']);
-  const grps = core.groups(core.parsePs(ps), UID, bundleId);
+  const grps = core.groups(core.parsePs(ps), UID, bundleId, process.pid);
   const settings = core.loadSettings(DIR);
   const overBudget = core.budgeted(grps, settings.budgets);
   const now = Date.now();
@@ -59,7 +59,9 @@ const view = (st) => ({ ...st, all: undefined, check: core.check(st), explain: c
 
 /** Quit after a confirm; see apps.quit for what may be touched and how. */
 function quit(id) {
-  return apps.quit(id, { ps: () => run('/bin/ps', PS_ARGS), uid: UID, idOf: bundleId, run,
+  return apps.quit(id, { ps: () => run('/bin/ps', PS_ARGS), uid: UID, idOf: bundleId, selfPid: process.pid,
+    // An app may sit on a "save changes?" sheet, and osascript waits for it: give the person a minute.
+    run: (cmd, args) => run(cmd, args, 60000),
     confirm: async (g) => (await dialog.showMessageBox(win, { type: 'question', buttons: ['Quit', 'Cancel'], defaultId: 1,
       cancelId: 1, message: `Quit ${g.name}?`,
       detail: `${g.name} is asked to quit, freeing ${core.freed(g.bytes)}. It may ask to save your work.` })).response === 0,
@@ -89,8 +91,7 @@ function show() {
 ipcMain.handle('quit-app', (_e, id) => quit(id));
 ipcMain.handle('refresh', async () => { await tick(); return true; });
 ipcMain.handle('settings', (_e, change) => {
-  const s = core.loadSettings(DIR);
-  if (change) Object.assign(s, change);
+  const s = core.applyChange(core.loadSettings(DIR), change);
   if (change && 'openAtLogin' in change) app.setLoginItemSettings({ openAtLogin: !!change.openAtLogin });
   return { ...core.saveSettings(DIR, s), openAtLogin: app.getLoginItemSettings().openAtLogin };
 });

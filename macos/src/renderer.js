@@ -84,7 +84,7 @@ function settingsRows() {
     const r = el('div', 'row'); const w = el('div', 'what');
     w.append(el('b', null, m.name), el('span', null, 'No growing-app or budget warnings'));
     const b = el('button', 'pill', 'Unmute'); b.setAttribute('aria-label', `Unmute ${m.name}`);
-    b.onclick = () => save({ muted: prefs.muted.filter((id) => id !== m.id) });
+    b.onclick = () => save({ unmute: m.id });
     r.append(w, b); mbox.append(r);
   }
 }
