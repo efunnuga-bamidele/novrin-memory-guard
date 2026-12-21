@@ -42,8 +42,11 @@ async function tick() {
   for (const w of core.warnings(watch, { lvl: st.level, grps: st.all, samples, prefs: st.settings, now: st.now })) {
     const extra = w.group ? { group: w.group.id, bytes: w.group.bytes } : {};
     core.action(DIR, w.kind === 'low' ? 'notify' : w.kind, `Warned: ${w.title}. ${w.body}`, extra);
-    const n = new Notification({ title: w.title, body: w.body });
+    // Growing-app and budget warnings can be muted for that app from the notification.
+    const mutable = w.group && w.kind !== 'low';
+    const n = new Notification({ title: w.title, body: w.body, actions: mutable ? [{ type: 'button', text: `Mute ${w.group.name}` }] : [] });
     n.on('click', show);
+    if (mutable) n.on('action', () => mute(w.group));
     n.show();
   }
   last = st;
@@ -63,6 +66,12 @@ function quit(id) {
     log: (what, g) => core.action(DIR, 'close', what, { group: g.id, freed: g.bytes }) });
 }
 
+function mute(g) {
+  const s = core.loadSettings(DIR);
+  core.saveSettings(DIR, { ...s, muted: [...s.muted, g.id] });
+  core.action(DIR, 'mute', `Muted warnings for ${g.name}.`, { group: g.id });
+}
+
 function icon(dot) {
   const img = nativeImage.createFromPath(path.join(__dirname, dot ? 'trayAttentionTemplate.png' : 'trayTemplate.png'));
   img.setTemplateImage(!dot);
@@ -71,7 +80,7 @@ function icon(dot) {
 
 function show() {
   if (win && !win.isDestroyed()) { win.show(); win.focus(); return; }
-  win = new BrowserWindow({ width: 1120, height: 720, title: 'Memory Guard', backgroundColor: '#0e1330',
+  win = new BrowserWindow({ width: 1120, height: 720, minWidth: 720, minHeight: 560, title: 'Memory Guard', backgroundColor: '#0e1330',
     webPreferences: { preload: path.join(__dirname, 'preload.js') } });
   win.loadFile(path.join(__dirname, 'index.html'));
   win.webContents.on('did-finish-load', () => last && win.webContents.send('status', view(last)));

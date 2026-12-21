@@ -1,16 +1,90 @@
 <!doctype html><html><head><meta charset="utf-8"><title>Memory Guard</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'self'">
 <style>
-:root{--text:#eef2ff;--sec:rgba(226,232,255,.76);--line:rgba(255,255,255,.1);--teal:#2dd4bf;--amber:#fbbf24;--brand:#3554d1}
-body{margin:0;padding:24px;font:14px Inter,system-ui,-apple-system;color:var(--text);background:linear-gradient(160deg,#202960,#0e1330)}
-h1{font-size:22px;margin:0 0 16px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
-.tile{border:1px solid var(--line);border-radius:20px;padding:16px;background:linear-gradient(rgba(255,255,255,.085),rgba(255,255,255,.035))}
-.chip{float:right;border-radius:10px;padding:2px 10px;font-size:12px;background:rgba(45,212,191,.18);color:var(--teal)}
-.attention .chip{background:rgba(251,191,36,.18);color:var(--amber)}.result{font-size:20px;margin:6px 0}.sub,.step{color:var(--sec)}
-.step{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:4px 0}
-button{background:var(--brand);color:var(--text);border:0;border-radius:14px;padding:4px 12px;cursor:pointer}
-pre{white-space:pre-wrap;color:var(--sec)}
+/* Novrin kit tokens (linux/plasmoid/.../kit/Tokens.qml) */
+:root{--text:#eef2ff;--sec:rgba(226,232,255,.76);--ter:rgba(226,232,255,.60);--line:rgba(255,255,255,.10);
+--glass-top:rgba(255,255,255,.085);--glass-bot:rgba(255,255,255,.035);--sheet-top:rgba(32,41,96,.94);--sheet-bot:rgba(14,19,48,.96);
+--scrim:rgba(4,6,18,.5);--focus:#7dd3fc;--brand:#3554d1;--teal:#2dd4bf;--amber:#fbbf24;--radius:20px;--gap:16px;--gutter:24px}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:14px Inter,-apple-system,system-ui,sans-serif;color:var(--text);display:flex;overflow:hidden;
+/* Backdrop.qml: the deep gradient with blue, teal and violet glows */
+background:radial-gradient(450px 320px at 0 -10%,rgba(53,84,209,.5),transparent 60%),
+radial-gradient(380px 280px at 105% 110%,rgba(20,184,166,.24),transparent 60%),
+radial-gradient(260px 190px at 72% -6%,rgba(109,91,214,.2),transparent 70%),
+linear-gradient(180deg,#131b4a,#0e1330 48%,#0a0e25)}
+button{font:inherit;color:var(--text);cursor:pointer}
+button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+/* RailButton.qml: a 64 px rail of 40x40 buttons, radius 12, accent bar on the current one */
+nav{width:64px;flex:none;display:flex;flex-direction:column;align-items:center;gap:8px;padding:var(--gutter) 0;border-right:1px solid var(--line)}
+.rail{position:relative;width:40px;height:40px;border-radius:12px;border:0;background:transparent;color:var(--sec);font-size:20px}
+.rail:hover{background:rgba(255,255,255,.06)}.rail.on{background:rgba(255,255,255,.10);color:var(--text)}
+.rail.on::before{content:"";position:absolute;left:-12px;top:10px;width:3px;height:20px;border-radius:1.5px;background:linear-gradient(#5b7cff,#2dd4bf)}
+.spacer{flex:1}
+main{flex:1;overflow:auto;padding:var(--gutter)}
+header{display:flex;align-items:center;gap:var(--gap);margin-bottom:var(--gap)}
+h1{font-size:24px;font-weight:750;letter-spacing:-.3px;margin:0;flex:1}
+.pill{height:32px;padding:0 14px;border-radius:16px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.1);font-size:13px;font-weight:600}
+.pill:hover{background:rgba(255,255,255,.16)}.pill:disabled{opacity:.5;cursor:default}
+/* Tile.qml, finished phase: glass, a glow of the palette from the top right, result, sub, chip and action */
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap)}
+.tile{position:relative;overflow:hidden;min-height:220px;border-radius:var(--radius);border:1px solid var(--line);padding:16px 18px 14px;display:flex;flex-direction:column;
+background:linear-gradient(var(--glass-top),rgba(255,255,255,.06) 55%,var(--glass-bot))}
+.tile::before{content:"";position:absolute;inset:-90% -70% auto auto;width:140%;height:180%;background:radial-gradient(closest-side,var(--c2),transparent 70%);opacity:.45;pointer-events:none}
+.tile.attention{border-color:rgba(251,191,36,.38)}
+.tile>*{position:relative}
+.name{font-size:13px;font-weight:600;color:#fff}
+.steps{margin:10px 0 0;font-size:12px;color:var(--sec)}
+.steps div{display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-top:1px solid var(--line)}
+.steps span:last-child{color:#dfe4ff;font-weight:600;white-space:nowrap}
+.grow{flex:1}
+.result{font-size:20px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:10px}
+.sub{font-size:12px;font-weight:500;color:var(--sec)}
+.chiprow{display:flex;align-items:center;gap:8px;min-height:32px;margin-top:4px}
+.dot{width:8px;height:8px;border-radius:4px}.chip{font-size:13px;font-weight:500;color:#e6e9ff;flex:1}
+/* Sheet.qml: a centred sheet over a scrim; Done, Escape or a click on the scrim closes it */
+.scrim{position:fixed;inset:0;background:var(--scrim);display:none;align-items:center;justify-content:center;z-index:2}
+.scrim.open{display:flex}
+.sheet{width:min(520px,calc(100vw - 48px));max-height:calc(100vh - 48px);overflow:auto;border-radius:24px;border:1px solid rgba(255,255,255,.12);padding:24px;
+background:linear-gradient(var(--sheet-top),var(--sheet-bot));display:flex;flex-direction:column;gap:12px}
+.sheet h2{font-size:22px;font-weight:700;margin:0}.sheet h3{font-size:13px;font-weight:600;color:var(--sec);margin:12px 0 0;text-transform:uppercase;letter-spacing:.4px}
+.done{align-self:flex-end;width:92px;height:40px;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:transparent;font-weight:600}
+.done:hover{background:rgba(255,255,255,.08)}
+.row{display:flex;align-items:center;gap:10px;min-height:44px;border-top:1px solid var(--line)}
+.row .what{flex:1;min-width:0}.row .what b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .what span{font-size:12px;color:var(--sec)}.why{font-size:12px;color:var(--ter);text-align:right}
+.sq{width:32px;height:32px;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);font-size:16px}
+.sq:disabled{opacity:.35;cursor:default}
+.empty{color:var(--ter);padding:8px 0}
+.switch{appearance:none;width:40px;height:24px;border-radius:12px;background:rgba(255,255,255,.18);position:relative;cursor:pointer;flex:none;margin:0}
+.switch::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:9px;background:#fff;transition:left .15s}
+.switch:checked{background:var(--teal)}.switch:checked::after{left:19px}
+.switch:focus-visible{outline:2px solid var(--focus)}
+pre{white-space:pre-wrap;font:13px/1.5 Inter,-apple-system,system-ui;color:var(--sec);margin:0}
+.error{color:#ff8a7a;font-size:12px}
+@media (max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
-<h1 id="headline">Checking memory…</h1><button id="again">Check again</button>
-<div class="grid" id="tiles"></div><h2>Top apps</h2><div id="apps"></div><h2>Explain a slowdown</h2><pre id="log"></pre>
-<script src="renderer.js"></script></body></html>
+<nav aria-label="Pages">
+  <button class="rail on" id="home" title="Check-up" aria-label="Check-up">◉</button>
+  <div class="spacer"></div>
+  <button class="rail" id="gear" title="Settings" aria-label="Settings">⚙</button>
+</nav>
+<main>
+  <header><h1 id="headline">Checking memory…</h1><button class="pill" id="again">Check again</button></header>
+  <div class="grid" id="tiles"></div>
+</main>
+<div class="scrim" id="appsSheet"><div class="sheet" role="dialog" aria-label="Quit an app">
+  <h2>Quit an app</h2><div class="error" id="appsError"></div><div id="appsList"></div><button class="done">Done</button></div></div>
+<div class="scrim" id="logSheet"><div class="sheet" role="dialog" aria-label="Memory log, last 7 days">
+  <h2>Memory log, last 7 days</h2><pre id="log"></pre><button class="done">Done</button></div></div>
+<div class="scrim" id="settingsSheet"><div class="sheet" role="dialog" aria-label="Settings">
+  <h2>Settings</h2>
+  <label class="row"><span class="what"><b>Warn me when memory is nearly full</b></span><input type="checkbox" class="switch" id="warnLow"></label>
+  <label class="row"><span class="what"><b>Open at login</b></span><input type="checkbox" class="switch" id="openAtLogin"></label>
+  <h3>Budgets</h3><div id="budgets"></div>
+  <h3>Muted apps</h3><div id="muted"></div>
+  <button class="done">Done</button></div></div>
+<script src="view.js"></script>
+<script src="renderer.js"></script>
+</body></html>
