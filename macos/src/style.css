@@ -149,8 +149,8 @@ main{position:relative;z-index:1;flex:1;display:flex;flex-direction:column;paddi
 .scrim.open .sheet{transform:none;opacity:1}
 .sheet h2{font-size:22px;font-weight:700;margin:0}.sheet h3{font-size:13px;font-weight:600;color:var(--sec);margin:12px 0 0;text-transform:uppercase;letter-spacing:.4px}
 .sheet .note{font-size:14px;line-height:1.4;color:var(--sec);margin:0 0 8px}
-.done{align-self:flex-end;width:92px;height:40px;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,0);font-weight:600;transition:background-color .15s var(--ease-linear),transform .25s var(--ease-out-back)}
-.done:hover{background:rgba(255,255,255,.08)}.done:active{transform:scale(.95)}
+.sheet .done{align-self:flex-end;width:92px;height:40px;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,0);font-weight:600;transition:background-color .15s var(--ease-linear),transform .25s var(--ease-out-back)}
+.sheet .done:hover{background:rgba(255,255,255,.08)}.sheet .done:active{transform:scale(.95)}
 .row{display:flex;align-items:center;gap:10px;min-height:56px;border-top:1px solid var(--line);transition:transform .45s var(--ease-out-cubic)}
 .row .what{flex:1;min-width:0}.row .what b{display:block;font-weight:500;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .what span{font-size:13px;font-weight:600;color:var(--sec)}.why{font-size:13px;color:var(--ter);text-align:right;max-width:220px}

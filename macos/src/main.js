@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const core = require('./core');
 const apps = require('./apps');
+const ui = require('./ui/ui');
 
 const DIR = path.join(os.homedir(), 'Library', 'Application Support', 'Novrin Memory Guard');
 const UID = process.getuid();
@@ -28,10 +29,11 @@ async function status() {
   const overBudget = core.budgeted(grps, settings.budgets);
   const now = Date.now();
   core.annotate(grps, samples, now);
+  const entries = core.readLog(DIR, 7, now, 1e9);
   return { time: core.isoTime(now), now, level: core.level(mem, s['kern.memorystatus_vm_pressure_level']), pressureLevel,
     memory: mem, swap: core.parseSwapUsage(s['vm.swapusage']), groups: grps.slice(0, 10), all: grps,
     groupCount: grps.length, overBudget, settings, watching: true,
-    history: core.history(core.readLog(DIR, 7, now, 1e9)) };
+    history: core.history(entries), trend: ui.trend(entries, now) };
 }
 
 async function tick() {
