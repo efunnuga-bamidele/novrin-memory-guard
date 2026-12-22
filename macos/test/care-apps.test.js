@@ -253,7 +253,14 @@ test('apps: a helper\'s container with the team id in front belongs to its app; 
 
 test('apps: a shared folder is a leftover only when no installed app says it uses it', async (t) => {
   const make = (answer) => { const r = rig(t, { extra: (cmd) => (cmd === '/usr/bin/codesign' ? answer : undefined) }); r.app('Foo', 'com.foo.app');
+    r.put('Library/Application Scripts/group.org.family.shared/x'); r.put('Library/Preferences/org.recent.tool.plist', 'x', new Date(NOW - 5 * 864e5));
     for (const n of ['ABCDE12345.org.gone.app', 'group.org.family.shared', 'ABCDE12345.com.foo.x', '243LU875E5.groups.com.apple.podcasts']) r.put(`Library/Group Containers/${n}/x`); return r; };
   assert.deepEqual(left(await make('<array><string>group.org.family.shared</string></array>').scan()), ['Group Containers/ABCDE12345.org.gone.app']);
   const out = await make(null).scan(); assert.deepEqual(left(out), []); assert.match(out.limits.join(), /Shared folders/);
+});
+
+test('apps: a deleted app\'s folder that cannot be looked into is named, never offered', async (t) => {
+  const r = rig(t); r.app('Foo', 'com.foo.app'); r.put('Library/Containers/org.gone.app/Data/x');
+  const shut = path.join(r.home, 'Library/Containers/org.gone.app/Data'); fs.chmodSync(shut, 0);
+  const out = await r.scan().finally(() => fs.chmodSync(shut, 0o700)); assert.deepEqual(left(out), []); assert.match(out.limits.join(), /Containers could not be read. Allow Full Disk Access/);
 });

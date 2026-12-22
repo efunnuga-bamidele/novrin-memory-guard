@@ -17,6 +17,9 @@ const BY_NAME = ['Application Support', 'Caches', 'Logs'];
 /** Where leftovers are looked for, and the ending each folder adds to the app's id. */
 const LEFT = { Containers: '', Preferences: '.plist', 'Saved Application State': '.savedState', HTTPStorages: '(.binarycookies)?', WebKit: '',
   'Application Scripts': '', 'Group Containers': '', LaunchAgents: '.plist' };
+/** Folders macOS makes for one app or one maker's apps, by id. */
+const SANDBOX = new Set(['Containers', 'Group Containers', 'Application Scripts']);
+const SHARED = new Set(['Group Containers', 'Application Scripts']);
 const HELPERS = ['Contents/Library/LoginItems', 'Contents/PlugIns', 'Contents/XPCServices'];
 const REVERSE_DNS = /^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9_-]+){2,}$/;
 /** Ids that belong to macOS (is.workflow is Shortcuts, org.cups is printing) or to Novrin. */
@@ -200,17 +203,19 @@ async function scan(ctx, { folders = defaultFolders(ctx.home) } = {}) {
       else if (!out.trim()) gone.add(id);
     });
     // A shared folder can carry a name unlike its app's, so every installed app is asked which ones it uses.
-    const shared = candidates.some((c) => c.area === 'Group Containers' && gone.has(c.id))
+    const shared = candidates.some((c) => SHARED.has(c.area) && gone.has(c.id))
       ? await pool(found.apps, 6, (a) => run('/usr/bin/codesign', ['-d', '--entitlements', '-', '--xml', a.path])) : [];
     if (shared.includes(null)) limits.add('Shared folders of deleted apps were left out, because Memory Guard could not see which ones your apps use.');
     for (const c of candidates.filter((x) => gone.has(x.id))) {
-      if (c.area === 'Group Containers' && shared.some((s) => s == null || s.includes(`>${c.name}<`))) continue;
+      if (SHARED.has(c.area) && shared.some((s) => s == null || s.includes(`>${c.name}<`))) continue;
       if (c.area === 'LaunchAgents' && !(await orphanAgent(run, c.path))) continue;
       const m = measure(c);
+      const box = SANDBOX.has(c.area), recent = now - m.newest < 30 * DAY;
       if (!m.whole) { noAccess(`Part of Library › ${c.area}`); continue; }
+      if (recent && !box) continue; // a settings file can belong to a tool that is no app; a sandbox folder cannot
       if (vault(c.path)) continue;
-      const recent = now - m.newest < 30 * DAY ? ' · used in the last 30 days, so check that the app is gone' : '';
-      leftovers.push({ path: c.path, name: c.id, bytes: m.bytes, mode: 'trash', kind: AREAS[c.area], detail: `${AREAS[c.area]} · ${c.name}${recent}`, date: m.newest });
+      const note = recent ? ' · used in the last 30 days, so check that the app is gone' : '';
+      leftovers.push({ path: c.path, name: c.id, bytes: m.bytes, mode: 'trash', kind: AREAS[c.area], detail: `${AREAS[c.area]} · ${c.name}${note}`, date: m.newest });
     }
   }
   ctx.progress('Applications', 1);
