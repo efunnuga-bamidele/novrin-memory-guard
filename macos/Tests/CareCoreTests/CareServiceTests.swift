@@ -212,6 +212,12 @@ import Testing
         #expect(r.trashed.value.isEmpty)
     }
 
+    /// Until a scan started by a test has run, however busy the machine is, and a moment more for its result to arrive.
+    private func hasRun(_ scans: Box<Int>, _ times: Int) async {
+        for _ in 0..<1000 where scans.value < times { try? await Task.sleep(for: .milliseconds(10)) }
+        try? await Task.sleep(for: .milliseconds(100))
+    }
+
     @Test func aRescanWhileTheConfirmIsOpenCannotMakeItForgetCopies() async throws {
         let scans = Box(0)
         let r = try Rig { home, _ in
@@ -221,19 +227,22 @@ import Testing
             return [ItemGroup(id: "d", title: "D", items: files.map { row($0, 4, set: "s") }), ItemGroup(id: "l", title: "L", items: files.map { row($0, 4) })]
         }
         let groups = try await r.groups(), service = r.service
-        r.answer.value = { [weak service] in Task { await service?.scan(.clutter) }; try? await Task.sleep(for: .milliseconds(60)); return true }
+        r.answer.value = { [weak service] in Task { await service?.scan(.clutter) }; await hasRun(scans, 2); return true }
         _ = try await r.remove(groups[1].items)
         #expect(scans.value == 2 && r.trashed.value.isEmpty)
     }
 
     @Test func aCopyEditedWhileItsScanWaitedForAConfirmIsNoLongerACopy() async throws {
+        let scans = Box(0)
         let r = try Rig { home, section in
-            section == .cleanup ? one([row(home.put("Library/Caches/x"), 1, .delete)]) : one(["a", "b"].map { row(home.put("Downloads/\($0)", "same"), 4, set: "s") })
+            if section == .cleanup { return one([row(home.put("Library/Caches/x"), 1, .delete)]) }
+            defer { scans.update { $0 += 1 } }
+            return one(["a", "b"].map { row(home.put("Downloads/\($0)", "same"), 4, set: "s") })
         }
         let home = r.home, service = r.service, waiting = Box<Task<ScanOutcome, Never>?>(nil), first = try await r.items(.cleanup)
         r.answer.value = {
             waiting.value = Task { await service.scan(.clutter) }
-            try? await Task.sleep(for: .milliseconds(60))
+            await hasRun(scans, 1)
             home.put("Downloads/b", "edited, longer")
             return true
         }
