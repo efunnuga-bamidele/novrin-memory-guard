@@ -5,7 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const policy = require('../policy');
 const { ID_RE } = require('../../core');
-const { walk, size, children, used } = require('../walk');
+const { walk, size, children, used, vault } = require('../walk');
+const PRIVATE = 'It can hold bookmarks or saved passwords, so it stays.';
 
 const DAY = 864e5;
 /** The Library folders policy.js lets an uninstall take from (its APP_DATA), with a plain name for each. */
@@ -162,8 +163,12 @@ async function scan(ctx, { folders = defaultFolders(ctx.home) } = {}) {
       kind: 'App', detail: app.version ? `Version ${app.version}` : undefined }, busy || policy.check(app.path, 'trash', home));
     let dataBytes = 0;
     for (const e of data.get(app.id) || []) {
-      if (policy.check(e.path, 'trash', home)) { if (policy.VAULT.test(bare(e.name))) limits.add(`When you uninstall ${app.name}, some of its data stays in your Library, because it can hold bookmarks or passwords.`); continue; }
-      dataBytes += add({ path: e.path, name: e.name, bytes: size(e.path, () => noAccess(`Part of Library › ${e.area}`)), kind: 'App data', detail: `${app.name}: ${AREAS[e.area].toLowerCase()}` }, busy || twin);
+      if (policy.check(e.path, 'trash', home)) {
+        // Shown but kept, so that nobody thinks the uninstall took it.
+        if (policy.VAULT.test(bare(e.name))) dataBytes += add({ path: e.path, name: e.name, bytes: size(e.path), kind: 'App data', detail: `${app.name}: ${AREAS[e.area].toLowerCase()}` }, PRIVATE);
+        continue;
+      }
+      dataBytes += add({ path: e.path, name: e.name, bytes: size(e.path, () => noAccess(`Part of Library › ${e.area}`)), kind: 'App data', detail: `${app.name}: ${AREAS[e.area].toLowerCase()}` }, busy || twin || (vault(e.path) ? PRIVATE : null));
     }
     list.push({ id: app.id, name: app.name, version: app.version, path: app.path, bytes, dataBytes, running: !!running, lastUsed: opened[i] });
   });
@@ -197,7 +202,7 @@ async function scan(ctx, { folders = defaultFolders(ctx.home) } = {}) {
       if (c.area === 'LaunchAgents' && !(await orphanAgent(run, c.path))) continue;
       const m = measure(c);
       if (!m.whole) { noAccess(`Part of Library › ${c.area}`); continue; }
-      if (now - m.newest < 30 * DAY) continue;
+      if (now - m.newest < 30 * DAY || vault(c.path)) continue;
       leftovers.push({ path: c.path, name: c.id, bytes: m.bytes, mode: 'trash', kind: AREAS[c.area], detail: `${AREAS[c.area]} · ${c.name}`, date: m.newest });
     }
   }

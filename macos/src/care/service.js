@@ -5,10 +5,11 @@ const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const policy = require('./policy');
-const { used } = require('./walk');
+const { used, vault } = require('./walk');
 const cloud = require('./cloud');
 
 const GONE = 'It is no longer there.';
+const PRIVATE = 'It can hold bookmarks or saved passwords, so it stays.';
 const CHANGED = 'It changed since the scan. Scan again.';
 
 function human(n) {
@@ -20,10 +21,11 @@ function human(n) {
 const identity = (st) => ({ dev: st.dev, ino: st.ino, dir: st.isDirectory(), size: st.size, mtime: st.mtimeMs });
 /** Why the thing at item.path may not be removed now, or null. */
 function recheck(item, home) {
-  const no = policy.check(item.path, item.mode, home);
+  let st = null, error;
+  try { st = fs.lstatSync(item.path); } catch (e) { error = e; }
+  const no = policy.check(item.path, item.mode, home, st ? st.isDirectory() : undefined);
   if (no) return no;
-  let st;
-  try { st = fs.lstatSync(item.path); } catch (e) { return e.code === 'ENOENT' ? GONE : 'Memory Guard is not allowed to open it.'; }
+  if (!st) return error.code === 'ENOENT' ? GONE : 'Memory Guard is not allowed to open it.';
   if (st.isSymbolicLink()) return 'It is a link, not the item itself.';
   let parent;
   try { parent = fs.realpathSync(path.dirname(item.path)); } catch { return GONE; }
@@ -32,6 +34,7 @@ function recheck(item, home) {
   if (!was || was.dev !== is.dev || was.ino !== is.ino || was.dir !== is.dir) return CHANGED;
   // Logs and caches are written all the time; a personal file that changed must be looked at again.
   if (item.mode === 'trash' && !is.dir && (was.size !== is.size || was.mtime !== is.mtime)) return CHANGED;
+  if (item.mode === 'trash' && is.dir && item.path.startsWith(`${home}/Library/`) && vault(item.path)) return PRIVATE;
   return null;
 }
 
@@ -44,27 +47,35 @@ function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb =
   let counter = 0, busy = false, idle = Promise.resolve(); // idle: settles when the current removal is over
   const start = spawn || ((section, opts) => new Worker(path.join(__dirname, 'worker.js'), { workerData: { section, opts, home } }));
 
+  /** What the scan found, with each file's identity as it is now. Called the moment the scan answers: an edit made
+   * while the result waits to be listed must count as a change. */
+  function seen(section, result) {
+    return { limits: result.limits || [], data: result.data || null, groups: (result.groups || []).map((g) => ({ ...g, items: g.items.map((raw) => {
+      const it = { ...raw, section, bytes: raw.bytes || 0 };
+      if (!it.path || it.blocked != null) return it;
+      let st;
+      try { st = fs.lstatSync(it.path); } catch { it.blocked = GONE; return it; }
+      it.blocked = policy.check(it.path, it.mode, home, st.isDirectory()) || (st.isSymbolicLink() ? 'It is a link, not the item itself.' : null);
+      it.identity = identity(st);
+      if (!it.bytes) it.bytes = st.isDirectory() ? 0 : used(st);
+      return it;
+    }) })) };
+  }
+  /** Lists a scan's items in place of the section's older ones. */
   function adopt(section, result, icloud) {
     for (const [id, it] of items) if (it.section === section) items.delete(id);
-    const groups = (result.groups || []).map((g) => ({ ...g, items: g.items.map((raw) => {
-      const it = { ...raw, id: `i${++counter}`, section, bytes: raw.bytes || 0 };
+    for (const g of result.groups) g.items = g.items.map((it) => {
+      it.id = `i${++counter}`;
       if (it.path && it.blocked == null) {
-        it.blocked = policy.check(it.path, it.mode, home) || (it.mode === 'trash' && cloud.inside(it.path, icloud) ? cloud.WHY : null);
-        if (it.blocked == null) {
-          try {
-            const st = fs.lstatSync(it.path);
-            if (st.isSymbolicLink()) it.blocked = 'It is a link, not the item itself.';
-            it.identity = identity(st);
-            if (!it.bytes) it.bytes = st.isDirectory() ? 0 : used(st);
-          } catch { it.blocked = GONE; }
-        }
+        if (it.mode === 'trash' && cloud.inside(it.path, icloud)) it.blocked = cloud.WHY;
+        else if (!fs.existsSync(it.path)) it.blocked = GONE; // removed while the result waited
       }
-      it.selected = it.blocked == null && raw.selected === true;
+      it.selected = it.blocked == null && it.selected === true;
       items.set(it.id, it);
       const { identity: _hidden, ...pub } = it;
       return pub;
-    }) }));
-    return { section, groups, limits: result.limits || [], data: result.data || null, time: Date.now() };
+    });
+    return { section, ...result, time: Date.now() };
   }
 
   function scan(section, opts = {}) {
@@ -82,9 +93,9 @@ function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb =
         else if (m.thumb) { const value = await thumb(m.thumb).catch(() => null); if (running.get(section) === entry) worker.postMessage({ reply: m.id, value }); }
         else if (m.error) end({ section, error: m.error });
         else if (m.result) {
-          const icloud = await synced();
+          const found = seen(section, m.result), icloud = await synced();
           while (busy) await idle; // a removal under way must keep the items, and the sets of copies, it was confirmed for
-          if (running.get(section) === entry) end(adopt(section, m.result, icloud));
+          if (running.get(section) === entry) end(adopt(section, found, icloud));
         }
       });
       worker.on('error', (e) => end({ section, error: e.message }));
@@ -108,7 +119,7 @@ function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb =
     /** The chosen path that takes `p` with it: itself or a folder around it. The outermost one, or null. */
     const taker = (p) => { let hit = null; for (let q = p; ; q = path.dirname(q)) { if (byPath.has(q)) hit = q; if (q === path.dirname(q)) return hit; } };
     // An app goes before its data, so that its data can stay when macOS refuses the app.
-    const isApp = (it) => !!(it.meta && it.meta.app) && /\.app$/i.test(it.path);
+    const isApp = (it) => it.kind === 'App' && !!it.meta;
     const chosen = [...byPath.values()].filter((it) => taker(it.path) === it.path).sort((x, y) => isApp(y) - isApp(x));
     if (!chosen.length) return { ok: false, error: 'Nothing is selected.' };
     let over; busy = true; idle = new Promise((res) => { over = res; });

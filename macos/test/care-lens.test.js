@@ -18,7 +18,7 @@ function temp(t) {
   const put = (rel, n = 10) => { const p = path.join(home, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, Buffer.alloc(n, 1)); return p; };
   return { home, put };
 }
-const scan = (home) => lens.scan({ home, progress: () => {}, run: async () => null });
+const scan = (home) => lens.scan({ home, progress: () => {}, run: async () => '' });
 const sums = (n) => { if (!n.dir) return; assert.equal(n.bytes, n.rest + n.children.reduce((s, c) => s + c.bytes, 0), n.path); n.children.forEach(sums); };
 const find = (n, name) => n.name === name ? n : n.children.map((c) => find(c, name)).find(Boolean);
 

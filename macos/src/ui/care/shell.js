@@ -153,6 +153,8 @@ window.Care = (() => {
   function ring(f) { const c = byId('goRing'); c.classList.toggle('unknown', f == null); c.style.strokeDashoffset = f == null ? 0.72 : 1 - Math.max(0.02, Math.min(1, f)); }
   const selected = (def, s) => (def.id === 'smart' ? smartIds(s) : [...s.ticked]);
 
+  /** Asks the main process; a call that fails is an answer too, so no page waits for ever. */
+  const ask = async (fn) => { try { return await fn(); } catch (e) { return { ok: false, error: e.message }; } };
   // --- scanning ----------------------------------------------------------------------------------------
   function scan(id) { const s = state(id); if (s.phase === 'scan' || s.removing) return; s.wait = run(id); }
   async function run(id) {
@@ -161,7 +163,7 @@ window.Care = (() => {
     closeManager(); if (current === id) draw(); else marks();
     if (id === 'smart') { await smartScan(s, run); return; }
     const t0 = performance.now();
-    const r = await window.care.scan(id, def.opts ? def.opts() : {});
+    const r = await ask(() => window.care.scan(id, def.opts ? def.opts() : {}));
     if (!calm()) await new Promise((k) => setTimeout(k, Math.max(0, 1400 - (performance.now() - t0)))); // the page has time to settle in
     if (s.run !== run) return;
     take(id, r);
@@ -169,6 +171,7 @@ window.Care = (() => {
   }
   function take(id, r) {
     const s = state(id);
+    if (manager && manager.id === id) closeManager(); // its list belongs to the older result
     if (r.stopped || r.error) { s.phase = 'idle'; s.error = r.error ? `The scan could not finish. ${r.error}` : null; s.result = null; s.ticked = new Set(); return false; }
     s.result = r; s.ticked = R.defaults(r); s.phase = 'results'; return true;
   }
@@ -196,8 +199,9 @@ window.Care = (() => {
       const id = parts[i];
       Object.assign(s, { step: i, showing: id, verb: defs.get(id).verb, progress: { text: '', fraction: i / parts.length } });
       if (current === 'smart') draw();
-      const [r] = await Promise.all([part(id), new Promise((k) => setTimeout(k, calm() ? 0 : 1100))]);
+      let [r] = await Promise.all([part(id), new Promise((k) => setTimeout(k, calm() ? 0 : 1100))]);
       if (s.run !== run) return;
+      if (state(id).phase === 'scan') { r = await own(id); if (s.run !== run) return; } // started while this step was still on show
       s.parts[id] = r;
       if (!r.own) take(id, r);
     }
@@ -205,19 +209,21 @@ window.Care = (() => {
     if (current === 'smart') draw(); else marks();
   }
   /** One section's answer for Smart Care. A scan the person started there is waited for and used, not cut short. */
+  async function own(id) { const s = state(id); while (s.phase === 'scan') await s.wait; return { own: true, limits: [], groups: [], ...(s.result || { stopped: true }) }; }
   async function part(id) {
-    const s = state(id), own = async () => { while (s.phase === 'scan') await s.wait; return { own: true, limits: [], groups: [], ...(s.result || { stopped: true }) }; };
-    if (s.phase === 'scan') return own();
-    const r = await window.care.scan(id, { smart: true });
-    return s.phase === 'scan' ? own() : r;
+    const s = state(id);
+    if (s.phase === 'scan') return own(id);
+    const r = await ask(() => window.care.scan(id, { smart: true }));
+    return s.phase === 'scan' ? own(id) : r;
   }
   const smartPart = (id) => { const s = state(id), def = defs.get(id); return s.result && def.smart ? def.smart(s.result, s.ticked) : null; };
   const smartIds = (s) => SMART.filter((id) => !s.off.has(id)).flatMap((id) => { const x = smartPart(id); return x ? x.ids : []; });
   function smartResults(p, s) {
-    const n = smartIds(s).length, whole = R.whole(Object.values(s.parts || {}));
+    const parts = SMART.filter((id) => defs.has(id)), now = (id) => state(id).result;
+    const found = parts.reduce((k, id) => k + (now(id) && defs.get(id).smart ? defs.get(id).smart(now(id), R.defaults(now(id))).ids.length : 0), 0);
+    const say = R.verdict(parts.map(now), smartIds(s).length, found);
     const head = el('header', 'head');
-    head.append(el('h1', null, n ? 'Here is what can be tidied up' : whole ? 'Your Mac looks tidy' : 'Not everything could be checked'),
-      el('p', null, `${n ? 'Clean removes only the ticked areas, after you confirm.' : 'Review any area for more you can remove yourself.'}${n && !whole ? ' Some areas could not be fully checked.' : ''}`));
+    head.append(el('h1', null, say.headline), el('p', null, say.sub));
     const g = el('div', 'cards smart');
     SMART.filter((id) => defs.has(id)).forEach((id, i) => {
       const x = smartPart(id), failed = s.parts && s.parts[id] && s.parts[id].error;
@@ -238,14 +244,15 @@ window.Care = (() => {
     if (s.removing || !ids.length) return null;
     s.removing = true;
     if (manager) drawFooter(); else goButton(defs.get(id), s);
-    const out = await window.care.remove(ids);
+    const out = await ask(() => window.care.remove(ids));
     s.removing = false;
     if (!out.ok) { if (out.error) toast(out.error); if (manager) drawFooter(); else if (current === id) goButton(defs.get(id), s); return out; }
     const went = new Set(out.removed);
     const trashed = [...S.values()].flatMap((x) => R.itemsOf(x.result)).some((i) => went.has(i.id) && i.mode === 'trash');
     for (const [, x] of S) if (x.result) { x.result = R.without(x.result, out.removed); for (const r of out.removed) x.ticked.delete(r); }
     s.done = { ...out, trashed };
-    closeManager(); s.phase = out.removed.length ? 'done' : s.result ? 'results' : 'idle';
+    if (manager && manager.id !== id) drawManager(); else closeManager();
+    s.phase = out.removed.length ? 'done' : s.result ? 'results' : 'idle';
     if (!out.removed.length && out.failed.length) toast(`${out.failed[0].name}: ${out.failed[0].why}`);
     if (current === id) draw(); else marks();
     return out;
@@ -305,8 +312,8 @@ window.Care = (() => {
     box.scrollTop = keep;
   }
   function drawFooter() {
-    const s = state(manager.id), items = R.itemsOf(s.result).filter((i) => s.ticked.has(i.id));
-    byId('picked').textContent = items.length ? `${R.plural(items.length, 'item')} selected · ${R.human(R.bytes(items))}` : 'No items selected';
+    const s = state(manager.id), items = R.itemsOf(s.result).filter((i) => s.ticked.has(i.id)), files = R.once(items);
+    byId('picked').textContent = files.length ? `${R.plural(files.length, 'item')} selected · ${R.human(R.bytes(files))}` : 'No items selected';
     const b = byId('removeBtn'); b.disabled = !items.length || s.removing; b.textContent = s.removing ? 'Removing…' : 'Remove';
     b.onclick = () => remove(manager.id, items.map((i) => i.id));
   }

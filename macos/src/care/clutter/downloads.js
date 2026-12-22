@@ -27,7 +27,7 @@ function find(home, now, { unreadable, progress }) {
   list.forEach((c, i) => {
     progress(c.name, i / list.length);
     const { stat: st } = c;
-    if (!(st.isDirectory() || st.isFile()) || walk.dataless(st) || policy.check(c.path, 'trash', home) || now - touched(st) < OLD) return;
+    if (!(st.isDirectory() || st.isFile()) || walk.dataless(st) || policy.check(c.path, 'trash', home, st.isDirectory()) || now - touched(st) < OLD) return;
     const date = st.isDirectory() ? inside(c.path, st, unreadable) : touched(st);
     if (date == null || now - date < OLD) return;
     const bytes = st.isDirectory() ? walk.size(c.path) : walk.used(st);

@@ -54,4 +54,12 @@ function children(dir, onError = () => {}) {
   return out;
 }
 
-module.exports = { walk, size, children, used, dataless };
+const KEEPSAKE = /^(Login Data|Bookmarks|logins\.json|key4\.db|places\.sqlite)$/;
+/** Whether a folder of app data holds a browser's bookmarks or saved passwords somewhere inside, or cannot be fully read. */
+function vault(p) {
+  let found = false;
+  walk(p, (_q, st, d) => { if (st.isFile() && KEEPSAKE.test(d.name)) found = true; return !found; }, () => { found = true; });
+  return found;
+}
+
+module.exports = { vault, walk, size, children, used, dataless };

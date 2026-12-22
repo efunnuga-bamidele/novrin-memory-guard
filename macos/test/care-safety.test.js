@@ -136,15 +136,17 @@ test('service: files of an app that was opened after the scan are kept, also whe
 test('policy: browser profiles, password managers and Apple data stay, whatever is in front of the name', () => {
   for (const p of ['Application Support/Google', 'Application Support/Firefox', 'Application Support/BraveSoftware', 'Application Support/Microsoft Edge', 'Application Support/Arc',
     'Group Containers/2BUA8C4S2C.com.1password', 'Containers/com.bitwarden.desktop', 'Group Containers/243LU875E5.groups.com.apple.podcasts', 'Preferences/ByHost']) no(`${H}/Library/${p}`, 'trash');
-  for (const p of ['library/keychains/a', 'LIBRARY/Mail', 'documents', 'Documents/Dropbox/a', 'Synology Drive/a', 'Proton Drive/a', 'Sync/a', 'Documents/Dropbox']) no(`${H}/${p}`, 'trash');
-  ok(`${H}/Library/Caches/Google`, 'trash'); ok(`${H}/Documents/Dropbox (1).pdf`, 'trash'); ok(`${H}/Library/Group Containers/ABCDE12345.com.foo`, 'trash');
+  for (const p of ['library/keychains/a', 'LIBRARY/Mail', 'documents', 'Documents/Dropbox/a', 'Synology Drive/a', 'Proton Drive/a', 'Sync/a', 'Documents/Dropbox', 'OneDrive Personal/a', 'Dropbox Backup/a', 'Box - Work/a', 'Acme Dropbox/a', 'Creative Cloud Files Personal Account x/a',
+    'Work/Dropbox (Acme Inc.)', 'Work/OneDrive - Contoso.com', 'Library/Application Support/NordPass', 'Library/Application Support/Yandex']) no(`${H}/${p}`, 'trash');
+  ok(`${H}/Library/Caches/Google`, 'trash'); assert.equal(policy.check(`${H}/Documents/Dropbox (1).pdf`, 'trash', H, false), null);
+  ok(`${H}/Library/Group Containers/ABCDE12345.com.foo`, 'trash');
 });
 
 test('service: when macOS refuses an app, its data stays; when the app goes, the data goes', async (t) => {
   for (const [no, left] of [[true, 0], [false, 2]]) {
-    const r = rig(t, (put, h) => { put('Applications/Foo.app/Contents/a'); put('Library/Application Support/Foo/a');
-      return one([{ path: path.join(h, 'Library/Application Support/Foo'), name: 'data', bytes: 1, mode: 'trash', meta: { app: 'com.foo' } },
-        { path: path.join(h, 'Applications/Foo.app'), name: 'Foo', bytes: 1, mode: 'trash', meta: { app: 'com.foo' } }]); }, { refuse: (p) => no && p.endsWith('.app') });
+    const r = rig(t, (put, h) => { put('Applications/Foo.app/Contents/a'); put('Library/Containers/com.foo.app/a');
+      return one([{ path: path.join(h, 'Library/Containers/com.foo.app'), kind: 'App data', name: 'data', bytes: 1, mode: 'trash', meta: { app: 'com.foo' } },
+        { path: path.join(h, 'Applications/Foo.app'), name: 'Foo', kind: 'App', bytes: 1, mode: 'trash', meta: { app: 'com.foo' } }]); }, { refuse: (p) => no && p.endsWith('Foo.app') });
     await r.svc.remove((await r.svc.scan('apps')).groups[0].items.map((i) => i.id));
     assert.equal(r.trashed.length, left);
   }
@@ -173,6 +175,24 @@ test('service: a rescan while the confirm is open cannot make it forget which fi
   assert.deepEqual(r.trashed, []);
 });
 
+test('service: a copy edited while its scan waited for another confirm is no longer a copy', async (t) => {
+  let r, home, waiting;
+  const mk = (put, h, section) => { home = h; return section === 'cleanup' ? one([{ path: put('Library/Caches/x'), name: 'x', bytes: 1, mode: 'delete' }])
+    : one(['a', 'b'].map((x) => ({ path: put(`Downloads/${x}`, 'same'), name: x, bytes: 4, mode: 'trash', set: 's' }))); };
+  r = rig(t, mk, { answer: async () => { if (waiting) return true; waiting = r.svc.scan('clutter'); await new Promise((k) => setTimeout(k, 30)); fs.writeFileSync(path.join(home, 'Downloads/b'), 'edited, longer'); return true; } });
+  await r.svc.remove((await r.svc.scan('cleanup')).groups[0].items.map((i) => i.id));
+  const a = (await waiting).groups[0].items.find((i) => i.name === 'a');
+  await r.svc.remove([a.id]);
+  assert.deepEqual(r.trashed, []);
+});
+
+test('service: app data with saved passwords or bookmarks inside stays, whatever the folder is called', async (t) => {
+  const r = rig(t, (put, h) => { put('Library/Application Support/Unknown Browser/Default/Login Data');
+    return one([{ path: path.join(h, 'Library/Application Support/Unknown Browser'), name: 'x', kind: 'App data', bytes: 1, mode: 'trash', meta: { app: 'x' } }]); });
+  const out = await r.svc.remove((await r.svc.scan('apps')).groups[0].items.map((i) => i.id));
+  assert.deepEqual(r.trashed, []); assert.match(out.failed[0].why, /passwords/);
+});
+
 test('service: the last copy survives when both copies are ticked in another section', async (t) => {
   const r = rig(t, (put, h, section) => one(['a', 'b'].map((x) => ({ path: put(`Downloads/${x}`, 'same'), name: x, bytes: 4, mode: 'trash', ...(section === 'clutter' ? { set: 's' } : {}) }))));
   await r.svc.scan('clutter');
@@ -193,7 +213,9 @@ test('icloud: the setting or the mark on the folder is enough; neither means not
   const { synced } = require('../src/care/cloud');
   assert.deepEqual(await synced(async (c, a) => (/defaults/.test(c) && a[2] === 'FXICloudDriveDesktop' ? '1\n' : null), H), [`${H}/Desktop`]);
   assert.deepEqual(await synced(async (c) => (/xattr/.test(c) ? 'com.apple.icloud.desktop\n' : '0\n'), H), [`${H}/Desktop`, `${H}/Documents`]);
-  assert.deepEqual(await synced(async () => null, H), []);
+  assert.deepEqual(await synced(async () => '', H), []);
+  const real = fs.realpathSync(os.tmpdir()); // no such folder there, so nothing to be careful about
+  assert.deepEqual(await synced(async () => null, path.join(real, 'none')), []);
 });
 
 test('service: unknown sections and inherited names are not actions', async (t) => {

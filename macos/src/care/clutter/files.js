@@ -39,7 +39,7 @@ function collect(roots, { home, wanted, unreadable, progress }) {
     walk.walk(root, (p, st, d) => {
       if (st.isDirectory()) { if (closed(p, d.name)) return false; where = path.relative(home, p); }
       if (n++ % 200 === 0) progress(where, i / roots.length);
-      if (!st.isFile() || st.size === 0 || walk.dataless(st) || !wanted(d.name, st.size, walk.used(st)) || policy.check(p, 'trash', home)) return true;
+      if (!st.isFile() || st.size === 0 || walk.dataless(st) || !wanted(d.name, st.size, walk.used(st)) || policy.check(p, 'trash', home, false)) return true;
       const r = record(p, st), at = st.nlink > 1 ? links.get(st.ino) : undefined;
       if (at !== undefined) { if (order(r, out[at]) < 0) out[at] = r; return true; } // one file under two names
       if (st.nlink > 1) links.set(st.ino, out.length);

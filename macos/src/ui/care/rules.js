@@ -51,6 +51,15 @@
   const place = (p) => { const parts = String(p || '').split('/').filter(Boolean); return (parts[0] === 'Users' ? parts.slice(2, -1) : parts.slice(0, -1)).join(' › ') || (p ? 'Home' : ''); };
   /** Whether every scan answered in full: none failed or was stopped, and none left something out. */
   const whole = (results) => results.every((r) => r && !r.error && !r.stopped && !(r.limits || []).length && !(r.groups || []).some((g) => g.unread));
-  const api = { whole, human, plural, itemsOf, tickable, bytes, defaults, tickAll, list, kinds, without, place };
+  /** The items with each path once: a file can be listed in several groups. */
+  const once = (items) => [...new Map(items.map((i) => [i.path || i.id, i])).values()];
+  /** Smart Care's headline. `ready`: how many ticked items would go. `found`: how many were found, ticked or not. */
+  function verdict(results, ready, found) {
+    const all = whole(results);
+    if (ready) return { headline: 'Here is what can be tidied up', sub: `Clean removes only the ticked areas, after you confirm.${all ? '' : ' Some areas could not be fully checked.'}` };
+    const sub = 'Review any area for more you can remove yourself.';
+    return { headline: found ? 'Nothing is ticked' : all ? 'Your Mac looks tidy' : 'Not everything could be checked', sub };
+  }
+  const api = { once, verdict, whole, human, plural, itemsOf, tickable, bytes, defaults, tickAll, list, kinds, without, place };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.careRules = api;
 }(typeof window === 'undefined' ? globalThis : window));

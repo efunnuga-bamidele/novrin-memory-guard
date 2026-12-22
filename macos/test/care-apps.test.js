@@ -234,3 +234,11 @@ test('apps: the bundle and its data carry the name the removal checks for once m
   const src = require('fs').readFileSync(require.resolve('../src/care/scan/apps'), 'utf8');
   assert.match(src, /meta: \{ app: app\.id \}, quit: path\.basename\(app\.path\)/);
 });
+
+test('apps: a browser\'s profile is shown as staying, and its other data can still go', async (t) => {
+  const r = rig(t); r.app('Foo Web', 'com.foo.web');
+  r.put('Library/Application Support/Foo Web/Default/Bookmarks'); r.put('Library/Preferences/com.foo.web.plist');
+  const items = group(await r.scan(), 'uninstall').filter((i) => i.kind === 'App data');
+  assert.match(items.find((i) => i.path.includes('Application Support')).blocked, /passwords/);
+  assert.equal(items.find((i) => i.path.includes('Preferences')).blocked, undefined);
+});

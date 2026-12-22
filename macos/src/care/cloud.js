@@ -1,5 +1,6 @@
 'use strict';
 // Whether iCloud keeps this Mac's Desktop and Documents in step with other devices.
+const fs = require('fs');
 const path = require('path');
 
 const NAMES = { Desktop: 'FXICloudDriveDesktop', Documents: 'FXICloudDriveDocuments' };
@@ -11,7 +12,8 @@ async function synced(run, home) {
   await Promise.all(Object.entries(NAMES).map(async ([name, key]) => {
     const dir = path.join(home, name);
     const [set, marks] = await Promise.all([run('/usr/bin/defaults', ['read', 'com.apple.finder', key]), run('/usr/bin/xattr', [dir])]);
-    if (String(set || '').trim() === '1' || /com\.apple\.icloud\.desktop/i.test(String(marks || ''))) out.push(dir);
+    // When neither could be asked, the folder is treated as synced: leaving it alone is the safe mistake.
+    if ((set == null && marks == null && fs.existsSync(dir)) || String(set || '').trim() === '1' || /com\.apple\.icloud\.desktop/i.test(String(marks || ''))) out.push(dir);
   }));
   return out.sort();
 }

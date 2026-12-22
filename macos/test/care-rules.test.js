@@ -28,3 +28,11 @@ test('rules: a check is whole only when every part answered and left nothing out
   assert.equal(whole([good, good]), true);
   for (const bad of [{ error: 'x' }, { stopped: true }, { ...good, limits: ['x'] }, { groups: [{ items: [], unread: true }] }, undefined]) assert.equal(whole([good, bad]), false);
 });
+
+test('rules: Smart Care says tidy only when all of it was checked and nothing was found, ticked or not', () => {
+  const { verdict, once } = require('../src/ui/care/rules'), good = { groups: [], limits: [] };
+  assert.match(verdict([good], 0, 0).headline, /tidy$/);
+  for (const [r, n, f] of [[[good], 0, 3], [[good, null], 0, 0], [[{ ...good, limits: ['x'] }], 0, 0], [[good], 2, 2]]) assert.doesNotMatch(verdict(r, n, f).headline, /looks tidy/);
+  assert.match(verdict([good, null], 2, 2).sub, /could not be fully checked/);
+  assert.equal(once([{ id: 1, path: '/a' }, { id: 2, path: '/a' }, { id: 3, path: '/b' }]).length, 2);
+});

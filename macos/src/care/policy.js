@@ -23,10 +23,10 @@ const LIBRARY_PACKAGE = /\.(photoslibrary|musiclibrary|tvlibrary|aplibrary|migra
 const OWN = /novrin.?memory.?guard|org\.novrin\.memoryguard/i;
 const NEVER_APP_DATA = /^((groups?\.)?com\.apple(\.|$)|ByHost$|\.GlobalPreferences|AddressBook$|MobileSync$|CloudDocs$|Knowledge$|CallHistory|com\.apple|Apple$|Keychains$)/i;
 /** Folders that hold browser profiles (bookmarks, saved passwords) or a password manager's vault. */
-const VAULT = /^(Google|Firefox|Mozilla|BraveSoftware|Microsoft Edge.*|Chromium|Vivaldi|Arc|Opera.*|com\.operasoftware\..*|Orion|Zen|LibreWolf|Waterfox|Tor ?Browser.*|Thunderbird)$|1password|agilebits|bitwarden|keepass|lastpass|dashlane|enpass|proton.?pass|strongbox|duckduckgo|kagi/i;
+const VAULT = /^(Google|Firefox|Mozilla|BraveSoftware|Microsoft Edge.*|Chromium|Vivaldi|Arc|Opera.*|com\.operasoftware\..*|Orion|Zen|LibreWolf|Waterfox|Tor ?Browser.*|Thunderbird|Yandex.*|Comet|Dia|Floorp|Sidekick|Whale|Naver|Maxthon|SeaMonkey|Pale ?Moon|Camino|Sigma ?OS.*|Min)$|1password|agilebits|bitwarden|keepass|lastpass|dashlane|enpass|proton.?pass|strongbox|duckduckgo|kagi|nordpass|roboform|siber|keeper|passwarden|padloc|buttercup|secrets/i;
 
 /** Folders that a cloud service keeps in step: removing there removes everywhere. */
-const CLOUD = /^(Dropbox|OneDrive|Google ?Drive|iCloud Drive|pCloud ?Drive|MEGA|MEGAsync|Nextcloud|ownCloud|Creative Cloud Files|Synology ?Drive|Proton ?Drive|Tresorit|Seafile)( ?[-(].*)?$|^(Box|Box Sync|Sync)$/i;
+const CLOUD = /^(Dropbox|OneDrive|Google ?Drive|iCloud Drive|pCloud ?Drive|MEGA|MEGAsync|Nextcloud|ownCloud|Creative Cloud Files|Synology ?Drive|Proton ?Drive|Tresorit|Seafile)( |-|\(|$)|^Box( |-|\(|$)|^Sync$|^.+ Dropbox$/i;
 const NO = 'Memory Guard never removes this.';
 const below = (rel, root) => (rel.startsWith(`${root}/`) ? rel.slice(root.length + 1) : null);
 
@@ -55,7 +55,7 @@ function deletable(rel) {
   return parts.length === 2 && CACHE_DIRS.includes(parts[1]);
 }
 
-function trashable(rel) {
+function trashable(rel, dir) {
   if (below(rel, MAIL_COPIES)) return true;
   const parts = rel.split('/');
   if (parts[0] === 'Library') {
@@ -66,13 +66,14 @@ function trashable(rel) {
   if (/^library$/i.test(parts[0])) return false; // the same folder on a disk that ignores case
   if (parts.some((p) => p.startsWith('.'))) return false;
   if (parts.some((p) => LIBRARY_PACKAGE.test(p))) return false;
-  if (parts.some((p, i) => CLOUD.test(p) && (i < parts.length - 1 || !i || !path.extname(p)))) return false;
+  if (parts.some((p, i) => CLOUD.test(p) && (dir !== false || i < parts.length - 1))) return false;
   if (parts[0] === 'Applications') return parts.length <= 3 && /\.app$/i.test(rel) && !parts.slice(0, -1).some((p) => /\.app$/i.test(p));
   return !(parts.length === 1 && HOME_FOLDERS.some((f) => f.toLowerCase() === parts[0].toLowerCase()));
 }
 
-/** null when `p` may be removed with `mode` ('trash' | 'delete'); else the reason it may not. `home` is canonical. */
-function check(p, mode, home) {
+/** `dir`: false when `p` is known to be a file, so that a file called "Dropbox (1).pdf" is not taken for a cloud folder.
+ * null when `p` may be removed with `mode` ('trash' | 'delete'); else the reason it may not. `home` is canonical. */
+function check(p, mode, home, dir) {
   if (typeof p !== 'string' || !path.isAbsolute(p) || path.normalize(p) !== p || p.endsWith('/') || p.includes('\0')) return NO;
   if (OWN.test(p)) return 'This belongs to Memory Guard itself.';
   if (mode === 'trash') {
@@ -82,7 +83,7 @@ function check(p, mode, home) {
   const rel = below(p, home);
   if (!rel) return NO;
   if (mode === 'delete') return deletable(rel) ? null : NO;
-  if (mode === 'trash') return trashable(rel) ? null : NO;
+  if (mode === 'trash') return trashable(rel, dir) ? null : NO;
   return NO;
 }
 

@@ -83,7 +83,7 @@ async function scan(ctx) {
   const { tree, libraries } = grow(home, { progress: (p) => ctx.progress(p), unreadable });
   const items = below(tree).map(({ node }) => ({
     path: node.path, name: node.name, bytes: node.bytes, mode: 'trash', selected: false,
-    blocked: (/^Library\//i.test(node.path.slice(home.length + 1)) && IN_LIBRARY) || (/^Applications\//i.test(node.path.slice(home.length + 1)) && AN_APP) || policy.check(node.path, 'trash', home) || (node.unread && UNREAD) || (libraries.has(node) && HOLDS_LIBRARY) || undefined,
+    blocked: (/^Library\//i.test(node.path.slice(home.length + 1)) && IN_LIBRARY) || (/^Applications\//i.test(node.path.slice(home.length + 1)) && AN_APP) || policy.check(node.path, 'trash', home, node.dir) || (node.unread && UNREAD) || (libraries.has(node) && HOLDS_LIBRARY) || undefined,
   }));
   const limits = [...areas].map(([area, whole]) => `${!area ? 'Your home folder could not be read' : whole ? `${area} could not be read` : `Some of ${area} could not be read`}, so its size is not fully counted. Full Disk Access may let Memory Guard read it.`);
   for (const d of await cloud.synced(ctx.run, home)) limits.push(`${path.basename(d)} is only shown, because iCloud keeps it in step with your other devices.`);

@@ -19,7 +19,7 @@ function rig(t) {
     if (when) fs.utimesSync(p, new Date(when), new Date(when));
     return p;
   };
-  const scan = (more = {}) => clutter.scan({ home, now: Date.now(), opts: {}, progress() {}, run: async () => null, thumb: async () => null, ...more });
+  const scan = (more = {}) => clutter.scan({ home, now: Date.now(), opts: {}, progress() {}, run: async (c) => (/defaults|xattr/.test(c) ? '' : null), thumb: async () => null, ...more });
   return { home, put, scan };
 }
 const block = (size, fill = 1) => Buffer.alloc(size, fill);
@@ -116,7 +116,7 @@ test('similar: at most 8 previews at once, only the newest 4,000, and a failed p
 test('large: files of 50 MB with a kind, a folder and when macOS says they were last opened', async (t) => {
   const { put, scan } = rig(t);
   put('Movies/trip/film.mp4', block(51e6)); put('Documents/disk.dmg', block(50e6, 2)); put('Documents/less.zip', block(4.9e7, 3));
-  const r = await scan({ run: async (_cmd, args) => args.slice(3).map((p) => (p.endsWith('.mp4') ? '2022-03-04 05:06:07 +0000' : '(null)')).join('\0') });
+  const r = await scan({ run: async (cmd, args) => (/defaults|xattr/.test(cmd) ? '' : args.slice(3).map((p) => (p.endsWith('.mp4') ? '2022-03-04 05:06:07 +0000' : '(null)')).join('\0')) });
   assert.deepEqual(of(r, 'large').map((i) => [i.name, i.kind, i.detail]), [['film.mp4', 'Movies', 'Movies › trip'], ['disk.dmg', 'Disk images', 'Documents']]);
   assert.equal(of(r, 'large')[0].date, Date.UTC(2022, 2, 4, 5, 6, 7));
   assert.ok(Math.abs(of(r, 'large')[1].date - Date.now()) < DAY);
