@@ -163,7 +163,7 @@ private struct AppsPanel: View {
                         .buttonStyle(ChipButtonStyle()).disabled(memory.quitting != nil).accessibilityLabel("Quit \(app.name)")
                 }
             }
-            .frame(width: 128, alignment: .leading)
+            .frame(width: 128, alignment: .trailing)
         }
         .frame(minHeight: 32)
     }

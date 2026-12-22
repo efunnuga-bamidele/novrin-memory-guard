@@ -13,13 +13,13 @@ struct MemoryChart: View {
 
     var body: some View {
         let slices = trend.indices.filter { trend[$0] != nil }
-        VStack(alignment: .leading, spacing: Space.s) {
+        VStack(alignment: .leading, spacing: Space.l) {
             Text(picked.map { MemoryLook.reading($0, trend, ending: now) } ?? "Highest use in each four hours").font(Type.body).monospacedDigit().softText()
             GeometryReader { room in
                 let plot = CGSize(width: max(1, room.size.width - left), height: max(1, room.size.height - bottom))
                 ZStack(alignment: .topLeading) {
                     ForEach([1.0, 0.5, 0], id: \.self) { share in
-                        Text("\(Int(share * 100))%").font(Type.small).softText().monospacedDigit().frame(width: left - 8, alignment: .trailing).position(x: (left - 8) / 2, y: plot.height * (1 - share))
+                        Text("\(Int(share * 100))%").font(Type.small).softText().monospacedDigit().fixedSize().frame(width: left - 8, alignment: .trailing).position(x: (left - 8) / 2, y: plot.height * (1 - share))
                         Rectangle().fill(.white.opacity(share == 0 ? 0.35 : 0.14)).frame(width: plot.width, height: 1).offset(x: left, y: plot.height * (1 - share))
                     }
                     ForEach(MemoryLook.days(ending: now), id: \.start) { day in
