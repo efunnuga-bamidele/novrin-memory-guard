@@ -156,6 +156,16 @@ async function scan(ctx, { apps = ['/Applications', '/Applications/Utilities', '
     for (const c of inside) add(caches, c, 'Some app caches', { name: inside.length > 1 ? `${name} (${c.name})` : name, ...owned(box.name) });
   }
 
+  // Apps built on Chromium keep web caches beside their settings: Application Support/<App>/Cache.
+  for (const box of read.list(caches, at('Library/Application Support'), 'The app data folder')) {
+    if (!box.stat.isDirectory()) continue;
+    for (const kind of policy.CACHE_DIRS) {
+      const p = path.join(box.path, kind);
+      let stat; try { stat = fs.lstatSync(p); } catch { continue; }
+      if (stat.isDirectory()) add(caches, { path: p, name: kind, stat }, 'Some app caches', { name: `${app.name(box.name)}: ${CACHE_NAMES[kind] || kind}`, ...owned(box.name) });
+    }
+  }
+
   for (const p of profiles(read, browser, home)) {
     ctx.progress(p.label, 0.5);
     const open = !!running && running.names.has(p.browser.toLowerCase());

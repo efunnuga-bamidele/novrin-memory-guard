@@ -40,12 +40,12 @@ test('policy: the Trash never takes system folders, keychains, mail, cloud folde
   no(`${H}/Downloads/a`, 'other');
 });
 
-function rig(t, groups, { answer = true } = {}) {
+function rig(t, groups, { answer = true, openApps } = {}) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mg-care-')));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const put = (rel, text = 'x') => { const p = path.join(home, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); return p; };
   const trashed = [], asked = [];
-  const svc = service.create({ home, trash: async (p) => { trashed.push(p); fs.rmSync(p, { recursive: true }); },
+  const svc = service.create({ home, openApps, trash: async (p) => { trashed.push(p); fs.rmSync(p, { recursive: true }); },
     confirm: async (q) => { asked.push(q); return typeof answer === 'function' ? answer(put, home) : answer; },
     spawn: () => { const w = new EventEmitter(); w.terminate = () => {}; w.postMessage = () => {};
       setImmediate(() => w.emit('message', { result: { groups: groups(put, home), limits: [] } })); return w; } });
@@ -107,6 +107,14 @@ test('service: one copy of a duplicate set always survives, even if the unticked
   fs.rmSync(path.join(home, 'Downloads/3'));
   out = await two.svc.remove(ids.slice(0, 2));
   assert.equal(two.trashed.length, 0, 'the kept copy is gone, so neither other copy may go');
+});
+
+test('service: files of an app that was opened after the scan are kept, also when nobody can tell', async (t) => {
+  for (const [openApps, gone] of [[async () => new Set(['safari']), 0], [async () => null, 0], [async () => new Set(), 1]]) {
+    const r = rig(t, (put) => one([{ path: put('Library/Caches/h'), name: 'h', bytes: 1, mode: 'delete', quit: 'Safari' }]), { openApps });
+    const out = await r.svc.remove((await r.svc.scan('protection')).groups[0].items.map((i) => i.id));
+    assert.equal(out.removed.length, gone);
+  }
 });
 
 test('service: unknown sections and inherited names are not actions', async (t) => {

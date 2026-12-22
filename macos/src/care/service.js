@@ -34,10 +34,10 @@ function recheck(item, home) {
   return null;
 }
 
-/** deps: home (canonical), trash(path) -> Promise, confirm({message, detail, button}) -> Promise<bool>,
+/** deps: openApps() -> Promise<Set of running app names in lower case | null>, home (canonical), trash(path) -> Promise, confirm({message, detail, button}) -> Promise<bool>,
  * send(channel, data), log(what, bytes), thumb(path) -> Promise<Uint8Array|null>,
  * spawn(section, opts) -> Worker-like (tests), acts: { section: module }, act deps. */
-function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb = async () => null, spawn, acts = {}, actDeps = {} }) {
+function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb = async () => null, openApps = async () => null, spawn, acts = {}, actDeps = {} }) {
   const items = new Map();   // id -> { section, ...item, identity }
   const running = new Map(); // section -> { worker, stop }
   let counter = 0, busy = false;
@@ -108,6 +108,10 @@ function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb =
       for (const it of chosen) {
         send('care:progress', { section: it.section, text: it.name, fraction: n++ / chosen.length });
         let why = recheck(it, home);
+        if (!why && it.quit) { // its files are live while the app is open; asked again for each item, as late as possible
+          const open = await openApps();
+          if (!open || open.has(it.quit.toLowerCase())) why = open ? `Quit ${it.quit} first.` : `Memory Guard could not check whether ${it.quit} is open.`;
+        }
         if (!why && it.set) {
           const kept = [...items.values()].some((o) => o.set === it.set && o.section === it.section && !chosenIds.has(o.id) && o.path && survives(o));
           if (!kept) why = 'It is the last copy, so it was kept.';

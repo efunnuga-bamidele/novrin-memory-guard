@@ -34,7 +34,7 @@ async function scan(ctx, { shield = SHIELD } = {}) {
       for (const c of found) {
         if (!wanted.includes(c.path) || !c.stat.isFile()) continue;
         const cookie = isCookies(c.path), side = SIDECARS.find(([re]) => re.test(c.name));
-        const item = { path: c.path, name: `${label} ${cookie ? 'cookies' : 'history'}${side ? side[1] : ''}`, bytes: size(c.path), mode: 'delete', selected: false };
+        const item = { path: c.path, name: `${label} ${cookie ? 'cookies' : 'history'}${side ? side[1] : ''}`, bytes: size(c.path), mode: 'delete', selected: false, quit: browser };
         if (cookie) item.kind = 'cookies';
         if (!running) item.blocked = `Memory Guard could not check whether ${browser} is open. Scan again.`;
         else if (running.names.has(browser.toLowerCase())) item.blocked = `Quit ${browser} first.`;
