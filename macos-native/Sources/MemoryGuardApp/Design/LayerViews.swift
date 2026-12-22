@@ -93,6 +93,7 @@ private final class EmblemView: LayerView {
         for l in [glass, sheenClip, glyph, needle] { solid.addSublayer(l) }
         for l in [glass, glyph, needle] { l.minificationFilter = .trilinear }
         for l in [halo, sparks, solid] { layer?.addSublayer(l) }
+        halo.zPosition = -160; sparks.zPosition = -80 // clear of the tilting glass, which would otherwise cut through them
         var depth = CATransform3DIdentity; depth.m34 = -1 / 900; layer?.sublayerTransform = depth
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }

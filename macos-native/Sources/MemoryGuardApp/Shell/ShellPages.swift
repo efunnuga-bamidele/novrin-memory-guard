@@ -14,7 +14,7 @@ struct StartPage: View {
                     Text(page.tagline).font(Type.tagline).lineSpacing(3).softText().fixedSize(horizontal: false, vertical: true).padding(.top, 10).padding(.bottom, 28).arrives(1)
                     VStack(alignment: .leading, spacing: 18) {
                         ForEach(Array(page.features.enumerated()), id: \.offset) { n, feature in
-                            HStack(spacing: Space.m) { Bullet(); Text(feature).font(Type.feature) }.accessibilityElement(children: .combine).arrives(n + 2)
+                            HStack(spacing: Space.m) { Bullet(); Text(feature).font(Type.feature).fixedSize(horizontal: false, vertical: true) }.accessibilityElement(children: .combine).arrives(n + 2)
                         }
                     }
                     if let more = page.startView(model) { more.padding(.top, Space.l).arrives(6) }
@@ -74,6 +74,9 @@ struct CentredScroll<Content: View>: View {
                 content.padding(.horizontal, 36).padding(.top, Space.s).padding(.bottom, bottom).frame(maxWidth: .infinity, minHeight: room.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .mask { // what scrolls under the round button fades out before it
+                VStack(spacing: 0) { Color.black; if bottom >= Space.underButton { LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 40); Color.clear.frame(height: Space.underButton - 24) } }
+            }
         }
     }
 }
@@ -151,7 +154,7 @@ struct Tiles: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { line, row in
                 HStack(spacing: Space.m) {
                     ForEach(Array(row.enumerated()), id: \.element.id) { n, tile in
-                        TileCard(emblem: id, title: tile.title, sub: tile.sub, isWide: tile.isWide, isUnread: Look.isUnread(tile, result), height: tile.isWide ? 0 : rows.count > 2 ? 148 : 186) {
+                        TileCard(emblem: id, title: tile.title, sub: tile.sub, isWide: tile.isWide, isUnread: Look.isUnread(tile, result), height: tile.isWide ? 0 : rows.count > 2 ? 160 : 186) {
                             ForEach(Array(tile.buttons.enumerated()), id: \.offset) { _, button in
                                 Button(button.title) { press(button.action) }.buttonStyle(ChipButtonStyle())
                                     .accessibilityLabel(tile.buttons.count == 1 ? "\(button.title), \(tile.title)" : button.title)
@@ -198,7 +201,7 @@ struct TileCard<Buttons: View>: View {
         .padding(18).padding(.trailing, isWide ? 90 : 0)
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: isWide ? nil : height, alignment: .topLeading)
         .background(alignment: .topTrailing) {
-            EmblemPicture(id: emblem, size: 104).rotationEffect(.degrees(isOver && !reduced ? -7 : 0)).scaleEffect(isOver && !reduced ? 1.07 : 1)
+            EmblemPicture(id: emblem, size: height < 186 ? 84 : 104).rotationEffect(.degrees(isOver && !reduced ? -7 : 0)).scaleEffect(isOver && !reduced ? 1.07 : 1)
                 .offset(x: isOver && !reduced ? 12 : 20, y: isOver && !reduced ? -14 : -22)
         }
         .clipShape(.rect(cornerRadius: Space.tileRadius, style: .continuous))
