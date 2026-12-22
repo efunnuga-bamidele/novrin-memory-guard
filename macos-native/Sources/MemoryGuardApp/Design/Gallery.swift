@@ -90,6 +90,9 @@ import SwiftUI
             case .removing where id == .performance:
                 for task in UpkeepTask.all.prefix(5) + UpkeepTask.all.suffix(1) where task.id != "dns" { Task { await model.run(task) } }
                 for item in model.here.result!.items().prefix(4).dropFirst() { if let meta = item.meta as? BackgroundItem { Task { await model.turn(item.name, meta, on: meta.isDisabled == true) } } }
+            case .review where id == .clutter, .many where id == .clutter:
+                model.review(id)
+                for n in [0, 1, 3] { if let item = model.manager?.rows[n] { model.manager?.tick(item, true) } }
             case .review: model.review(id == .smart ? .cleanup : id)
             case .reviewremoving: model.review(id == .smart ? .cleanup : id); model.here.ticked.formUnion(all); await model.remove(Array(model.here.ticked), in: model.current)
             case .removing: if id != .smart { model.here.ticked.formUnion(all) }; await model.remove(model.chosen(id), in: id)
@@ -120,6 +123,18 @@ import SwiftUI
                 return FoundItem(path: url.path, name: name, bytes: Int(mb * 1e6), detail: detail, mode: mode, selected: on, blocked: blocked, set: set, date: Date(timeIntervalSinceNow: -86400 * Double(days)), kind: kind, quit: quit, appID: app, meta: meta)
             }
             func group(_ id: String, _ title: String, _ note: String? = nil, _ found: () throws -> [FoundItem]) rethrows -> ItemGroup<FoundItem> { ItemGroup(id: id, title: title, note: note, items: items ? try found() : []) }
+            /// Puts a small landscape, drawn here, in the file of a made-up picture.
+            func picture(_ item: FoundItem, _ look: Int, shift: Double = 0) throws -> FoundItem {
+                guard let path = item.path, path.hasSuffix(".png"), let canvas = CGContext(data: nil, width: 160, height: 120, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return item }
+                func fill(_ hue: Double, _ light: Double, _ box: CGRect, round: Bool = false) {
+                    canvas.setFillColor(NSColor(hue: (hue + Double(look) * 0.17).truncatingRemainder(dividingBy: 1), saturation: 0.5, brightness: light, alpha: 1).cgColor)
+                    if round { canvas.fillEllipse(in: box) } else { canvas.fill(box) }
+                }
+                fill(0.55, 0.95, CGRect(x: 0, y: 0, width: 160, height: 120)); fill(0.12, 1, CGRect(x: 92 + shift * 3, y: 70, width: 30, height: 30), round: true)
+                fill(0.4, 0.6, CGRect(x: -30 + shift * 3, y: -50, width: 130, height: 110), round: true); fill(0.36, 0.42, CGRect(x: 60, y: -60, width: 140, height: 100), round: true)
+                if let image = canvas.makeImage() { try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path)) }
+                return item
+            }
             let names = ["Atelier", "Tidewater", "Paperlane", "Lumen Notes", "Orchard Mail", "Field Recorder", "Northwind", "Kestrel"]
             switch section {
             case .cleanup:
@@ -154,8 +169,11 @@ import SwiftUI
                 ], limits: limits, data: AppsData(apps: names.enumerated().map { n, name in .init(appID: "com.example.\(n)", name: name, version: "\(n + 1).\(n * 3 % 7)", path: "\(home)/Applications/\(name).app", bytes: 0, dataBytes: 0, isRunning: n == 2, lastUsed: n % 5 == 4 ? nil : Date(timeIntervalSinceNow: -86400 * Double(n * 40 + 3))) }))
             case .clutter:
                 return ScanFindings(groups: [
-                    try group("duplicates", "Duplicates", "The same file more than once. One copy always stays.") { try (0..<8).map { try put("Documents/Set\($0 / 2)/Copy \($0 % 2 + 1).mov", "Harbour walk \($0 / 2 + 1).mov", 340 - Double($0 / 2) * 70, set: "d\($0 / 2)") } },
-                    try group("similar", "Similar photos") { try (0..<6).map { try put("Pictures/Shot\($0).heic", "IMG_20\($0 + 14).heic", 4.2, set: "p\($0 / 3)") } },
+                    try group("duplicates", "Duplicates", "The same file more than once.") { try (0..<(scene == .many ? 400 : 5)).flatMap { n in try (0..<(n % 2 == 0 ? 3 : 2)).map { copy in
+                        let name = n == 2 ? "The whole harbour from the old lighthouse on the last evening before we left.png" : "Harbour walk \(n + 1).\(n % 2 == 0 ? "png" : "mov")"
+                        return try picture(put("Documents/Set\(n)/Copy \(copy + 1)/\(name)", name, 340 / Double(n + 1), detail: "Documents › Set \(n + 1) › Copy \(copy + 1)", set: "d\(n)"), n)
+                    } } },
+                    try group("similar", "Similar photos") { try (0..<7).map { try picture(put("Pictures/Shot\($0).png", "IMG_20\($0 + 14).png", 4.2, set: "p\($0 / 3 % 2 + 1)"), $0 / 3 % 2 + 7, shift: Double($0)) } },
                     try group("large", "Large and old files") { try (0..<4).map { try put("Movies/Take\($0).mov", "Interview take \($0 + 1).mov", 5200 - Double($0) * 1100, days: 400) } },
                     try group("downloads", "Old downloads") { try (0..<5).map { try put("Downloads/Installer\($0).dmg", "Installer \($0 + 1).dmg", 190 - Double($0) * 20) } },
                 ], limits: limits, data: ClutterData(smart: false))
