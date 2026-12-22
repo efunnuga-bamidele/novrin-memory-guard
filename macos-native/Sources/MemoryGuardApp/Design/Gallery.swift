@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import CareCore
+import MemoryCore
 @testable import CareScanners // its data types have no public initialisers
 import SwiftUI
 
@@ -8,7 +9,7 @@ import SwiftUI
 /// `swift run DesignGallery [section] [state] [WIDTHxHEIGHT]`; the states are in `Scene`.
 /// Its files are in a made-up home in the temporary folder that goes when the gallery quits.
 @MainActor public enum Gallery {
-    enum Scene: String, CaseIterable { case start, scan, error, results, nothing, unread, review, removing, reviewremoving, failures, done, toast }
+    enum Scene: String, CaseIterable { case start, scan, error, results, nothing, unread, review, removing, reviewremoving, failures, done, toast, calm, pressure, first, many }
 
     public static func run() {
         let words = CommandLine.arguments.dropFirst(), app = NSApplication.shared
@@ -24,7 +25,7 @@ import SwiftUI
         window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden; window.isReleasedWhenClosed = false
         let model = stand.model
         let actions = ShellActions(reveal: { model.say("Would show \($0)") }, openPrivacy: { model.say("Would open \($0.rawValue)") })
-        let host = NSHostingView(rootView: RootView(model: model).environment(\.shellActions, actions))
+        let host = NSHostingView(rootView: RootView(model: model).environment(\.shellActions, actions).environment(stand.memory))
         host.sizingOptions = [] // as in the app
         window.contentView = host
         window.setContentSize(size); window.center(); window.orderFrontRegardless()
@@ -36,7 +37,7 @@ import SwiftUI
 
     /// The model over the real service, a made-up home and made-up scanners.
     @MainActor private final class Stand {
-        let home: String, model: CareModel
+        let home: String, model: CareModel, memory: MemoryModel
         private final class Link: @unchecked Sendable { @MainActor weak var model: CareModel? }
 
         init(_ scene: Scene) throws {
@@ -55,11 +56,13 @@ import SwiftUI
                 return true
             }, openApps: { scene == .failures ? ["firefox"] : [] }, syncedFolders: { [] }, progress: { p in Task { @MainActor in link.model?.progress(p) } }), scanners: scanners))
             link.model = model
+            memory = try GalleryMemory.model(home, scene.rawValue) { link.model?.say($0) }
         }
         func clear() { try? FileManager.default.removeItem(atPath: home) }
 
         func show(_ id: SectionID, _ scene: Scene) async {
             model.open(id)
+            if id == .memory, scene != .scan { await memory.tick(); try? await Task.sleep(for: .seconds(4)); await memory.tick() } // the second one moves things
             guard scene != .start, id != .memory else { return }
             try? await Task.sleep(for: .milliseconds(400))
             let scan = model.scan(id)
