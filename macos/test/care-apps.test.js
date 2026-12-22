@@ -152,8 +152,9 @@ test('updates: only https to named public hosts, with limits on redirects, size 
   assert.equal(await fetchText('http://a.example/1', hop({})), null); assert.equal(seen.length, 0);
   for (const to of ['http://b.example/2', 'https://127.0.0.1/2']) { seen.length = 0; assert.equal(await fetchText('https://a.example/1', hop({ 'https://a.example/1': to, [to]: 'leak' })), null); assert.equal(seen.length, 1); }
   seen.length = 0; assert.equal(await fetchText('https://a.example/1', hop({ 'https://a.example/1': 'https://a.example/1' })), null); assert.equal(seen.length, 6);
-  const big = async () => new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(1 << 20)); } }));
-  assert.equal(await fetchText('https://a.example/1', big), null);
+  const sized = (n) => async () => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(n).fill(65)); c.close(); } }));
+  assert.equal((await fetchText('https://a.example/1', sized(2 << 20))).length, 2 << 20);
+  assert.equal(await fetchText('https://a.example/1', sized((2 << 20) + 1)), null, 'over the cap, with no content-length');
   assert.equal(await fetchText('https://a.example/1', () => new Promise(() => {}), 20), null);
   assert.equal(await fetchText('https://a.example/1', async () => { throw new Error('down'); }), null);
 });
