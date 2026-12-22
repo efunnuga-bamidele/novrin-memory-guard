@@ -15,7 +15,8 @@ test('window: loads style.css and the scripts in order, under a strict CSP', () 
   assert.match(csp, /img-src 'self'/);
   assert.ok(html.includes('<link rel="stylesheet" href="style.css">'));
   const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
-  assert.deepEqual(scripts, ['view.js', 'ui/ui.js', 'renderer.js']);
+  assert.deepEqual(scripts, ['view.js', 'ui/ui.js', 'renderer.js',
+    ...['emblems', 'rules', 'shell', 'cleanup', 'protection', 'performance', 'apps', 'clutter', 'lens', 'begin'].map((n) => `ui/care/${n}.js`)]);
   for (const f of [...scripts, 'style.css']) assert.ok(fs.existsSync(path.join(__dirname, '../src', f)), f);
 });
 

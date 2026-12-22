@@ -1,13 +1,14 @@
 'use strict';
 // Novrin Memory Guard for Mac: the menu-bar app. Reads memory every 60 s (a snapshot in the log),
 // warns, and quits an app only when the person confirms it. Never touches other users' or system processes.
-const { app, Tray, BrowserWindow, Menu, Notification, ipcMain, dialog, nativeImage } = require('electron');
+const { app, Tray, BrowserWindow, Menu, Notification, ipcMain, dialog, nativeImage, shell } = require('electron');
 const { execFile } = require('child_process');
 const os = require('os');
 const path = require('path');
 const core = require('./core');
 const apps = require('./apps');
 const ui = require('./ui/ui');
+const care = require('./care/host');
 
 const DIR = path.join(os.homedir(), 'Library', 'Application Support', 'Novrin Memory Guard');
 const UID = process.getuid();
@@ -84,8 +85,11 @@ function icon(dot) {
 
 function show() {
   if (win && !win.isDestroyed()) { win.show(); win.focus(); return; }
-  win = new BrowserWindow({ width: 1120, height: 720, minWidth: 720, minHeight: 560, title: 'Memory Guard', backgroundColor: '#0e1330',
-    webPreferences: { preload: path.join(__dirname, 'preload.js') } });
+  win = new BrowserWindow({ width: 1200, height: 740, minWidth: 940, minHeight: 620, title: 'Memory Guard', backgroundColor: '#10063a',
+    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 16 },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.loadFile(path.join(__dirname, 'index.html'));
   win.webContents.on('did-finish-load', () => last && win.webContents.send('status', view(last)));
 }
@@ -97,6 +101,9 @@ ipcMain.handle('settings', (_e, change) => {
   if (change && 'openAtLogin' in change) app.setLoginItemSettings({ openAtLogin: !!change.openAtLogin });
   return { ...core.saveSettings(DIR, s), openAtLogin: app.getLoginItemSettings().openAtLogin };
 });
+
+care.register({ ipcMain, shell, dialog, nativeImage, app, window: () => (win && !win.isDestroyed() ? win : null),
+  log: (what, bytes) => core.action(DIR, 'care', what, { freed: bytes }) });
 
 app.on('window-all-closed', () => {}); // stays in the menu bar
 if (!app.requestSingleInstanceLock()) app.quit();
