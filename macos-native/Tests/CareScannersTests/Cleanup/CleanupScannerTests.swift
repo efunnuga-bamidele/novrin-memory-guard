@@ -83,7 +83,9 @@ private extension ScanFindings {
         #expect(try by("Caches/one").name == "Nice Notes (one)")
         #expect(try by("Caches/Google").name == "Google")
         #expect(try by("com.apple.Music").detail == "macOS cache")
-        #expect(caches.filter { !$0.selected }.map(\.name) == ["com.apple.Music"])
+        // Google has no app installed here, so nobody can say whether it is open.
+        #expect(Set(caches.filter { !$0.selected }.map(\.name)) == ["com.apple.Music", "Google"])
+        #expect(try by("Caches/Google").detail == "No installed app is known to use this")
         // A ticked cache whose app is known names it, so the removal asks again whether it is open.
         #expect(try by("com.tinyspeck.slackmacgap").quit == "Slack")
         #expect(try by("Caches/one").quit == "Nice Notes")
@@ -116,6 +118,24 @@ private extension ScanFindings {
         let isOpen = try #require(await OpenPrograms.owners(rig.run(chrome)))
         #expect(isOpen("Google") && isOpen("com.google.Chrome.helper") && !isOpen("com.example.notes"))
         #expect(await OpenPrograms.owners(rig.run(nil)) == nil)
+    }
+
+    @Test func anAppIsOpenAlsoWhenOnlyItsHelperCarriesTheFoldersName() async throws {
+        let rig = try CleanupRig(["\(support)/Code/Cache/a", "Library/Caches/com.apple.Safari/a"])
+        let code = "/Applications/Visual Studio Code.app/Contents", safari = "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari"
+        let ps = "\(code)/MacOS/Electron\n\(code)/Frameworks/Code Helper.app/Contents/MacOS/Code Helper\n\(safari)\n"
+        let run = ToolRunner { tool, arguments, _ in tool == "/bin/ps" ? ps : arguments.last!.hasSuffix("Safari.app/Contents/Info.plist") ? "com.apple.Safari\n" : nil }
+        let isOpen = try #require(await OpenPrograms.owners(run))
+        #expect(isOpen("Code") && isOpen("com.apple.Safari") && !isOpen("com.apple.Music"))
+        let caches = try await rig.scanner.scan(ScanContext(home: rig.home.path, now: Date(), run: run)).items("caches")
+        #expect(caches.count == 2 && caches.allSatisfy { !$0.selected && $0.detail == "Open now: quit it first for a full clean" })
+    }
+    @Test func anOpenAppWhoseIdCannotBeReadLeavesNoCacheTickedOrRemovable() async throws {
+        let rig = try CleanupRig(full), ps = "\(rig.home.at("apps"))/Odd.app/Contents/MacOS/Odd\n"
+        #expect(await OpenPrograms.owners(rig.run(ps)) != nil, "a program without an Info.plist has no id")
+        rig.home.put("apps/Odd.app/Contents/Info.plist", "not a property list")
+        #expect(await OpenPrograms.owners(rig.run(ps)) == nil)
+        #expect(try await rig.scan(ps: ps).ticked("caches").isEmpty)
     }
 
     @Test func whenTheOpenAppsCannotBeListedNoCacheIsTicked() async throws {

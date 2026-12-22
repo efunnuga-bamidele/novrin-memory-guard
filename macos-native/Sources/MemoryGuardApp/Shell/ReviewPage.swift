@@ -150,7 +150,7 @@ struct ReviewPage: View {
     }
 
     private var footer: some View {
-        let items = state.result?.items().filter { state.ticked.contains($0.id) } ?? [], files = Rules.once(items)
+        let items = model.picked, files = Rules.once(items)
         let path = manager.rows.first { $0.id == picked }?.path
         return HStack(spacing: Space.l) {
             VStack(alignment: .leading, spacing: 2) {

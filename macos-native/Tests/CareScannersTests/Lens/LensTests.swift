@@ -75,13 +75,14 @@ private let megabyte = 1024 * 1024
     }
 
     @Test(.disabled(if: getuid() == 0)) func aFolderThatCannotBeReadIsFlaggedAndNamedNeverShownAsEmpty() async throws {
-        let home = try TempHome(), shut = ["locked", "Documents/shut"]
-        put(home, "Documents/a", 2 * megabyte)
+        let home = try TempHome(), shut = ["locked", "Documents/part/shut"]
+        put(home, "Documents/a", 2 * megabyte); put(home, "Documents/part/a", 2 * megabyte)
         for rel in shut { home.put("\(rel)/x"); home.setMode(rel, 0) }
         defer { shut.forEach { home.setMode($0, 0o700) } }
         let (tree, _, items, limits) = try await scan(home)
         #expect(find(tree, "locked")?.isUnread == true && find(tree, "shut")?.isUnread == true)
         #expect(find(tree, "Documents")?.isPartial == true && tree.isPartial)
+        #expect(items.first { $0.name == "part" }?.blocked == "Memory Guard could not look inside all of it, so it stays where it is.")
         #expect(items.first { $0.name == "shut" }?.blocked == "Memory Guard could not look inside, so it stays where it is.")
         #expect(Set(limits) == Set(["Some of Documents", "locked"].map {
             "\($0) could not be read, so its size is not fully counted. Full Disk Access may let Memory Guard read it."

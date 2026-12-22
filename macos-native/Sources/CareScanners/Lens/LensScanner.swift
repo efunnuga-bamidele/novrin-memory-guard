@@ -17,6 +17,7 @@ public struct LensScanner: SectionScanner {
     public init() {}
 
     private static let unread = "Memory Guard could not look inside, so it stays where it is."
+    private static let partial = "Memory Guard could not look inside all of it, so it stays where it is."
     private static let holdsLibrary = "There is a photo or media library, or a cloud folder, inside."
     private static let inLibrary = "Apps keep their data here. Use Junk Cleanup or Applications for this folder."
     private static let anApp = "Use Applications to uninstall this."
@@ -54,7 +55,7 @@ public struct LensScanner: SectionScanner {
             }
         }
         return Policy.refusal(node.path, mode: .trash, home: home, isDirectory: node.isDirectory)
-            ?? (node.isUnread ? unread : node.holdsLibrary ? holdsLibrary : nil)
+            ?? (node.isUnread ? unread : node.isPartial ? partial : node.holdsLibrary ? holdsLibrary : nil)
     }
 
     private static func disk(of path: String) throws -> LensData.Disk {

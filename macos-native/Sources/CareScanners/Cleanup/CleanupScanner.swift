@@ -50,6 +50,7 @@ private struct CleanupPass {
     private static let day: TimeInterval = 24 * 3600
     private static let notWhole = "Memory Guard could not read all of it, so it stays."
     private static let openNow = "Open now: quit it first for a full clean"
+    private static let unknown = "No installed app is known to use this"
     /// Folders of ~/Library/Caches that hold downloads or builds, slow to get back. Lower case.
     private static let developerCaches: Set = ["homebrew", "electron", "electron-builder", "ms-playwright", "ms-playwright-go", "pip", "cocoapods",
                                                "yarn", "go-build", "puppeteer", "cypress", "node-gyp", "pnpm", "pypoetry", "org.swift.swiftpm"]
@@ -183,10 +184,11 @@ private struct CleanupPass {
     }
 
     private func owner(_ folder: String) -> Owner {
-        if SystemScan.isApple(folder) { return Owner(detail: "macOS cache", folder: folder) }
+        if SystemScan.isApple(folder) { return Owner(detail: apps.isOpen(folder) ? Self.openNow : "macOS cache", folder: folder) }
         let found = apps.name(folder), name = found == folder ? nil : found
         if apps.isOpen(folder) { return Owner(detail: Self.openNow, quit: name, folder: folder) }
-        return Owner(select: running != nil, quit: name, folder: folder)
+        let isKnown = apps.isKnown(folder)
+        return Owner(select: running != nil && !apps.isUnsure && isKnown, detail: isKnown ? nil : Self.unknown, quit: name, folder: folder)
     }
 
     /// Measures something and lists it, unless there is nothing to offer. `what` names it if it cannot be read;

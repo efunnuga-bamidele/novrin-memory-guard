@@ -30,6 +30,8 @@ private final class ToolJob: @unchecked Sendable {
     init(_ tool: String, _ arguments: [String], _ timeout: Duration, _ limit: Int) {
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
+        // An app opened from Finder has no language set, and ps then writes "Café.app" as "CafM-CM-).app", which no name matches.
+        process.environment = ProcessInfo.processInfo.environment.merging(["LC_ALL": "en_US.UTF-8"]) { $1 }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipes[0]; process.standardError = pipes[1]
         self.timeout = timeout; self.limit = limit

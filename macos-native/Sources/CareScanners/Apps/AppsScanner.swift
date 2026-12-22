@@ -56,14 +56,16 @@ public struct AppsScanner: SectionScanner {
         let known = inventory.apps.map { AppsInventory.Known(id: $0.id, app: $0) } + helpers.known
         let entries = try Self.entries(home: context.home, &limits)
 
-        let (uninstall, apps) = try await Self.installed(context, inventory, known, entries, &limits)
-        let leftovers = try await Self.leftovers(context, inventory, known, helpers.paths, entries, isUnsure: inventory.isUnsure || helpers.isUnsure, &limits)
+        // Asked once, and only when some shared folder needs it.
+        let signatures = entries.contains { $0.area.isShared } ? try await Self.signatures(inventory.apps.map(\.path) + helpers.paths, context.run) : []
+        let (uninstall, apps) = try await Self.installed(context, inventory, known, signatures, entries, &limits)
+        let leftovers = try await Self.leftovers(context, inventory, known, signatures, entries, isUnsure: inventory.isUnsure || helpers.isUnsure, &limits)
         context.progress("Applications", 1)
         return ScanFindings(groups: [
             ItemGroup(id: Self.uninstallGroup, title: "Uninstall apps",
                       note: "Apps and the files they keep in your Library. They go to the Trash.", items: uninstall),
             ItemGroup(id: Self.leftoversGroup, title: "Leftovers",
-                      note: "Settings and data of apps that are no longer installed. They go to the Trash, so you can put them back.", items: leftovers),
+                      note: "Settings and data of apps that are no longer installed. They go to the Trash, so you can put them back. An app on a disk that is not connected looks deleted too.", items: leftovers),
         ], limits: limits.sentences, data: AppsData(apps: apps))
     }
 
@@ -76,6 +78,27 @@ public struct AppsScanner: SectionScanner {
         mutating func noAccess(_ what: String) {
             add("\(what) could not be read. Allow Full Disk Access for Memory Guard to include it.")
         }
+    }
+
+    /// What the signature of an app or a helper says it may use; nil when it could not be read.
+    private struct Signature: Sendable {
+        let path: String
+        let text: String?
+    }
+
+    /// A shared folder can carry a name unlike its app's, so every installed app is asked which ones it uses,
+    /// and so is every helper inside it: an extension can have a shared folder that its app does not name.
+    private static func signatures(_ paths: [String], _ run: ToolRunner) async throws -> [Signature] {
+        try await appsConcurrentMap(paths, limit: 6) { _, path in
+            Signature(path: path, text: await run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", path]))
+        }
+    }
+
+    /// Why a shared folder stays when `app` goes: another app uses it, or may.
+    private static func sharer(of folder: String, besides app: AppsInventory.App, _ signatures: [Signature]) -> String? {
+        let others = signatures.filter { $0.path != app.path && !AppsText.starts($0.path, with: app.path + "/") }
+        if others.contains(where: { $0.text.map { claims($0, folder) } ?? false }) { return "Another app uses this too." }
+        return others.contains { $0.text == nil } ? "Memory Guard could not see whether another app uses this too." : nil
     }
 
     private struct LibraryEntry: Sendable {
@@ -95,7 +118,7 @@ public struct AppsScanner: SectionScanner {
 
     // MARK: Installed apps and their data
 
-    private static func installed(_ context: ScanContext, _ inventory: AppsInventory, _ known: [AppsInventory.Known], _ entries: [LibraryEntry],
+    private static func installed(_ context: ScanContext, _ inventory: AppsInventory, _ known: [AppsInventory.Known], _ signatures: [Signature], _ entries: [LibraryEntry],
                                   _ limits: inout Limits) async throws -> ([FoundItem], [AppsData.App]) {
         let apps = inventory.apps.filter { !$0.isOffLimits && !$0.isLink }
         let programs = await context.run("/bin/ps", ["-axo", "comm="]).map { AppsText.parts($0, by: "\n") }
@@ -133,7 +156,7 @@ public struct AppsScanner: SectionScanner {
                 let bytes = try FileTree.size(of: file.path) { _, _ in
                     if !isRefused { limits.noAccess("Part of Library › \(entry.area.rawValue)") }
                 }
-                let blocked = try isRefused ? isPrivate : busy ?? twin ?? (FileTree.isVault(file.path) ? isPrivate : nil)
+                let blocked = try isRefused ? isPrivate : busy ?? twin ?? (entry.area.isShared ? sharer(of: file.name, besides: app, signatures) : nil) ?? (FileTree.isVault(file.path) ? isPrivate : nil)
                 items.append(FoundItem(path: file.path, name: file.name, bytes: bytes, detail: "\(app.name): \(entry.area.label.lowercased())",
                                        mode: .trash, blocked: blocked, kind: "App data", quit: app.name, appID: app.id))
                 dataBytes += bytes
@@ -160,7 +183,7 @@ public struct AppsScanner: SectionScanner {
         let entry: LibraryEntry
     }
 
-    private static func leftovers(_ context: ScanContext, _ inventory: AppsInventory, _ known: [AppsInventory.Known], _ helpers: [String], _ entries: [LibraryEntry],
+    private static func leftovers(_ context: ScanContext, _ inventory: AppsInventory, _ known: [AppsInventory.Known], _ signatures: [Signature], _ entries: [LibraryEntry],
                                   isUnsure: Bool, _ limits: inout Limits) async throws -> [FoundItem] {
         let unknown = "Leftovers were not looked for, because "
         if isUnsure {
@@ -177,19 +200,14 @@ public struct AppsScanner: SectionScanner {
         let gone = try await goneIDs(candidates, context, &limits)
         let left = candidates.filter { gone.contains($0.id) }
 
-        // A shared folder can carry a name unlike its app's, so every installed app is asked which ones it uses,
-        // and so is every helper inside it: an extension can have a shared folder that its app does not name.
-        let signatures = left.contains { $0.entry.area.isShared } ? try await appsConcurrentMap(inventory.apps.map(\.path) + helpers, limit: 6) { _, path in
-            await context.run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", path])
-        } : []
-        if signatures.contains(nil) {
+        if left.contains(where: { $0.entry.area.isShared }), signatures.contains(where: { $0.text == nil }) {
             limits.add("Shared folders of deleted apps were left out, because Memory Guard could not see which ones your apps use.")
         }
         var items: [FoundItem] = []
         for candidate in left {
             try Task.checkCancellation()
             let area = candidate.entry.area, file = candidate.entry.file
-            if area.isShared, signatures.contains(where: { $0.map { claims($0, file.name) } ?? true }) { continue }
+            if area.isShared, signatures.contains(where: { $0.text.map { claims($0, file.name) } ?? true }) { continue }
             if area == .launchAgents, !isOrphan(agent: file.path) { continue }
             let (newest, bytes, isWhole) = try measure(file)
             guard isWhole else { limits.noAccess("Part of Library › \(area.rawValue)"); continue }

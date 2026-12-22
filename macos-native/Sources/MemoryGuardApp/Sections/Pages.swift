@@ -38,7 +38,7 @@ struct CleanupPage: SectionPage {
                 : Summary("No junk found", "There is nothing to clean up right now.")
         }
         return Summary("\(Rules.size(items)) could be cleared", ticked.isEmpty ? "Nothing is ticked for you. Review each area and choose."
-            : "\(Rules.size(ticked)) is ticked for you. Review the rest before you remove it.")
+            : "\(Rules.size(ticked)) was ticked for you. Review the rest before you remove it.")
     }
     func tiles(_ result: CareResult) -> [Tile] { result.groups.map { Tile(title: $0.title, sub: Self.line($0), buttons: review($0.id)) } }
     func smart(_ result: CareResult, ticked: Set<ItemID>) -> SmartAnswer? {

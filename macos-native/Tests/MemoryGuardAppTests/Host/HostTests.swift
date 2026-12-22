@@ -65,6 +65,18 @@ private final class Home: Sendable {
         #expect(await Tools.run("/no/such/tool", [], timeout: .seconds(1)).status == nil)
         #expect(ContinuousClock.now - start < .seconds(10))
     }
+    /// An app opened from Finder has no language set; ps then hides every letter that is not plain English.
+    @Test func toolsAnswerInFullLettersWhateverTheAppWasStartedWith() async {
+        #expect(await Tools.run("/bin/sh", ["-c", "echo $LC_ALL"], timeout: .seconds(5)).text == "en_US.UTF-8\n")
+    }
+    @Test func aRunningAppWithAnAccentInItsNameIsSeen() async throws {
+        let home = try Home(), app = home.path + "/Café.app/Contents/MacOS"
+        try FileManager.default.createDirectory(atPath: app, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: app + "/Café")
+        let program = Process(); program.executableURL = URL(fileURLWithPath: app + "/Café"); program.arguments = ["20"]
+        try program.run(); defer { program.terminate() }
+        #expect(await OpenPrograms.read(Tools.runner)?.names.contains("café") == true)
+    }
     @Test func stopsWithItsTask() async {
         let task = Task { await Tools.run("/bin/sleep", ["20"], timeout: .seconds(30)) }, start = ContinuousClock.now
         try? await Task.sleep(for: .milliseconds(100))

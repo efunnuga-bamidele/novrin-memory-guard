@@ -32,6 +32,7 @@ extension OpenPrograms {
     public static func owners(_ run: ToolRunner) async -> (@Sendable (_ cacheFolder: String) -> Bool)? {
         guard let running = await read(run) else { return nil }
         let apps = await AppNames(running: running, folders: [], run: run)
+        if apps.isUnsure { return nil }
         return { apps.isOpen($0) }
     }
 }
@@ -41,6 +42,8 @@ struct AppNames: Sendable {
     private let running: OpenPrograms?
     private var byID: [String: String] = [:]
     private var openIDs: Set<String> = []
+    /// The id of an open app could not be read, so nobody can say that its caches are free.
+    private(set) var isUnsure = false
 
     /// Cache folders named after a maker whose name is not in its app's bundle id.
     private static let makers = ["bravesoftware": "com.brave.browser"]
@@ -50,10 +53,12 @@ struct AppNames: Sendable {
         self.running = running
         let installed = folders.flatMap { FileTree.children(of: $0) }
             .compactMap { entry in SystemScan.appName(entry.name, anyCase: true).map { (path: entry.path, name: $0) } }
-        let open = (running?.bundles ?? []).filter { !SystemScan.starts($0, with: "/System/") }
+        // Of macOS only what a person opens and quits: Safari, Music. Its services are always running.
+        let open = (running?.bundles ?? []).filter { !SystemScan.starts($0, with: "/System/") || $0.contains("/System/Applications/") }
         let ids = await Self.bundleIDs(open.union(installed.map(\.path)), run)
         for app in installed { if let id = ids[app.path] { byID[id] = app.name } }
         openIDs = Set(open.compactMap { ids[$0] })
+        isUnsure = open.contains { ids[$0] == nil && Self.hidesID($0) }
     }
 
     /// The app's name, or the folder's own when no app is known for it.
@@ -68,10 +73,24 @@ struct AppNames: Sendable {
     func isOpen(_ folder: String) -> Bool {
         guard let running else { return false }
         let key = Self.key(folder)
-        return running.names.contains(key) || openIDs.contains { id in
-            id == key || SystemScan.starts(key, with: "\(id).") || SystemScan.starts(id, with: "\(key).") || id == Self.makers[key]
-                || SystemScan.split(id, at: ".").dropFirst().contains(key) // "Google" belongs to com.google.chrome
-        }
+        // Visual Studio Code keeps its files in "Code", and only its helpers are called that.
+        return running.names.contains(key) || running.names.contains("\(key) helper") || openIDs.contains { Self.owns($0, key) }
+    }
+    /// Whether an installed app is known to own the folder. Of any other, "not open" means only that nobody can tell.
+    func isKnown(_ folder: String) -> Bool {
+        let key = Self.key(folder)
+        return byID.contains { Self.owns($0.key, key) || $0.value.lowercased() == key }
+    }
+    private static func owns(_ id: String, _ key: String) -> Bool {
+        id == key || SystemScan.starts(key, with: "\(id).") || SystemScan.starts(id, with: "\(key).") || id == makers[key]
+            || SystemScan.split(id, at: ".").dropFirst().contains(key) // "Google" belongs to com.google.chrome
+    }
+    /// Whether an app has an id that the tool did not give, rather than none.
+    private static func hidesID(_ bundle: String) -> Bool {
+        let file = "\(bundle)/Contents/Info.plist"
+        guard FileManager.default.fileExists(atPath: file) else { return false }
+        guard let info = NSDictionary(contentsOfFile: file) else { return true }
+        return info["CFBundleIdentifier"] is String
     }
 
     /// Without a team id in front of the bundle id, in lower case.
@@ -102,8 +121,7 @@ struct AppNames: Sendable {
     private static func bundleID(_ bundle: String, _ run: ToolRunner) async -> String? {
         let plist = "\(bundle)/Contents/Info.plist"
         let text = await run("/usr/bin/plutil", ["-extract", "CFBundleIdentifier", "raw", plist])
-        guard let id = text?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !id.isEmpty,
-              id.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || [45, 46, 95].contains($0) }) else { return nil }
+        guard let id = text?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !id.isEmpty else { return nil }
         return id
     }
 }

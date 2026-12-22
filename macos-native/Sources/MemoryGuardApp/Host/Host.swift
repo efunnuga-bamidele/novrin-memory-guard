@@ -28,6 +28,7 @@ import SwiftUI
     private(set) var memory: MemoryModel!
     private var notices: Notices?
     private var jobs: [Task<Void, Never>] = []
+    private var isAsking = false
     private var awake: (any NSObjectProtocol)?
     #if DEBUG
     private var driver: Driver?
@@ -49,7 +50,10 @@ import SwiftUI
     }
     /// The page has time to settle in.
     static func pace(smart: Bool, isCalm: Bool) -> Duration { isCalm ? .zero : .milliseconds(smart ? 1100 : 1400) }
-    private func confirm(_ p: ConfirmPrompt) async -> Bool { await Ask.confirm(p.message, p.detail, p.button, .warning, on: window) }
+    private func confirm(_ p: ConfirmPrompt) async -> Bool {
+        isAsking = true; defer { isAsking = false }
+        return await Ask.confirm(p.message, p.detail, p.button, .warning, on: window)
+    }
     /// In the window, which opens for it: a mute can fail while it is closed.
     private func say(_ text: String) {
         if window == nil { show(.memory) }
@@ -78,6 +82,17 @@ import SwiftUI
     }
     private func followPage() {
         withObservationTracking { menuBar?.update() } onChange: { [weak self] in Task { @MainActor in self?.followPage() } }
+    }
+
+    /// A removal that has begun is finished first, or a folder would stay half deleted and nobody would hear of it.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard care.isRemoving else { return .terminateNow }
+        if isAsking { show(nil); return .terminateCancel }
+        Task {
+            while care.isRemoving { try? await Task.sleep(for: .milliseconds(100)) }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     // MARK: The window

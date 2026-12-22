@@ -142,6 +142,27 @@ private struct Scanner: SectionScanner {
         #expect(rig.hasCache && model.toast == "One: Quit One first." && model.state(.cleanup).phase == .results)
         #expect(model.state(.cleanup).finish?.report.failed.count == 1)
     }
+    @Test func aTickNobodyCanSeeAnyMoreIsGone() async throws {
+        let rig = try Rig(), model = rig.model
+        await model.scan(.cleanup)?.value
+        let gone = try #require(model.chosen(.cleanup).first), last = ItemID(number: 999)
+        let pair = [gone, last].map { CareItem(id: $0, section: .clutter, finding: FoundItem(path: "/x\($0)", name: "x", bytes: 1, mode: .trash, set: "s")) }
+        let state = model.state(.clutter)
+        state.result = CareResult(groups: [CareGroup(id: "duplicates", title: "", items: pair)]); state.ticked = [gone, last]
+        await model.remove([gone], in: .cleanup)
+        #expect(!rig.hasCache && state.result?.items().isEmpty == true && state.ticked.isEmpty)
+    }
+    @Test func reviewingLeftoversNeverTakesAnAppTickedOnItsOwnPage() throws {
+        let model = try Rig().model, app = ItemID(number: 1), left = ItemID(number: 2)
+        func group(_ id: String, _ item: ItemID) -> CareGroup {
+            CareGroup(id: id, title: id, items: [CareItem(id: item, section: .apps, finding: FoundItem(path: "/\(id)", name: id, bytes: 1, mode: .trash))])
+        }
+        model.state(.apps).result = CareResult(groups: [group(AppsScanner.uninstallGroup, app), group(AppsScanner.leftoversGroup, left)])
+        model.state(.apps).ticked = [app, left]
+        #expect(model.picked.isEmpty)
+        model.review(.apps, groups: [AppsScanner.leftoversGroup])
+        #expect(model.picked.map(\.id) == [left])
+    }
     @Test func aNewScanClosesTheManagerOfTheOldResult() async throws {
         let rig = try Rig(), model = rig.model
         await model.scan(.cleanup)?.value

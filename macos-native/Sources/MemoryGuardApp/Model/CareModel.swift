@@ -23,7 +23,7 @@ struct Finish: Sendable {
 /// What one section shows now.
 @MainActor @Observable final class SectionState {
     fileprivate(set) var phase = Phase.idle
-    fileprivate(set) var result: CareResult?
+    var result: CareResult?
     var ticked: Set<ItemID> = []
     fileprivate(set) var progressText = ""
     /// Nil when it is not known.
@@ -235,6 +235,8 @@ struct Finish: Sendable {
 
     // MARK: Removing
 
+    var isRemoving: Bool { states.values.contains(where: \.isRemoving) }
+
     func remove(_ ids: [ItemID], in id: SectionID) async {
         let s = state(id)
         guard !s.isRemoving, s.phase != .scan, !ids.isEmpty else { return }
@@ -247,7 +249,7 @@ struct Finish: Sendable {
         case .finished(let report):
             let went = Set(report.removed)
             let trashed = states.values.flatMap { $0.result?.items() ?? [] }.contains { went.contains($0.id) && $0.mode == .trash }
-            for x in states.values where x.result != nil { x.result = Rules.without(x.result!, went); x.ticked.subtract(went) }
+            for x in states.values where x.result != nil { x.result = Rules.without(x.result!, went); x.ticked.formIntersection(x.result!.items().map(\.id)) }
             s.finish = Finish(report: report, trashed: trashed)
             if manager?.section == id { closeManager() } else { manager?.refresh() }
             s.phase = !went.isEmpty ? .done : s.result != nil ? .results : .idle
@@ -266,6 +268,11 @@ struct Finish: Sendable {
     /// The groups that the review page lists.
     func reviewed(_ id: SectionID, _ result: CareResult) -> [CareGroup] {
         result.groups.filter { !(pages[id]?.ownGroups.contains($0.id) ?? false) }
+    }
+    /// What the Remove button of the review page takes: only what that page lists.
+    var picked: [CareItem] {
+        guard let id = manager?.section, let result = state(id).result else { return [] }
+        return reviewed(id, result).flatMap(\.items).filter { state(id).ticked.contains($0.id) }
     }
     func closeManager() { if manager != nil { manager = nil } }
 

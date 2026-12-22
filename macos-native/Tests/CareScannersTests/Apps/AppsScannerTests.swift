@@ -138,6 +138,24 @@ import Testing
         #expect(out.left == [] && out.limits.contains("Shared folders"))
     }
 
+    @Test func aSharedFolderThatAnotherAppUsesStaysWhenItsNamesakeGoes() async throws {
+        func scan(_ other: String?) async throws -> [String: String?] {
+            let r = try AppsRig(extra: { tool, arguments in
+                guard tool == "/usr/bin/codesign" else { return nil }
+                return arguments.last!.hasSuffix("Other.app") ? .some(other) : "<string>group.com.foo.app</string>"
+            })
+            r.app("Foo", "com.foo.app"); r.app("Other", "com.foo.other")
+            r.plist("Applications/Foo.app/Contents/PlugIns/P.appex/Contents/Info.plist", ["CFBundleIdentifier": "com.foo.app.p"])
+            r.put("Library/Group Containers/group.com.foo.app/x"); r.put("Library/Containers/com.foo.app/x")
+            return Dictionary(uniqueKeysWithValues: try await r.scan().uninstall.map { ($0.path!.split(separator: "/").suffix(2).joined(separator: "/"), $0.blocked) })
+        }
+        let shared = "Group Containers/group.com.foo.app", own = "Containers/com.foo.app"
+        let alone = try await scan("<plist></plist>"), used = try await scan("<string>group.com.foo.app</string>"), unread = try await scan(nil)
+        #expect(alone[shared] == .some(nil), "its own helper is no other app")
+        #expect(used[shared] == "Another app uses this too." && used[own] == .some(nil))
+        #expect(unread[shared] == "Memory Guard could not see whether another app uses this too." && unread[own] == .some(nil))
+    }
+
     @Test func aFolderThatOnlyAHelperOrADeeplyNestedAppUsesIsNoLeftover() async throws {
         let r = try AppsRig(extra: { tool, arguments in
             guard tool == "/usr/bin/codesign" else { return nil }
