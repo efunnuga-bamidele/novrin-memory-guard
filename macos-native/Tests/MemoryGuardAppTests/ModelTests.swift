@@ -35,10 +35,16 @@ private struct Scanner: SectionScanner {
         try Data(count: 9000).write(to: URL(fileURLWithPath: cache + "/a"))
         var scanners: [CareSection: any SectionScanner] = [:]
         for section in CareSection.allCases {
-            scanners[section] = Scanner { [scans] context in
+            scanners[section] = Scanner { [scans, home] context in
                 scans.withLock { $0.append("\(section)\(context.options.smart ? " smart" : "")") }
                 await gates[section]?.wait()
-                let items = section == .cleanup ? [FoundItem(path: cache, name: "One", bytes: 9000, mode: .delete, selected: true, quit: quit)] : []
+                let items = section == .cleanup ? [FoundItem(path: cache, name: "One", bytes: 9000, mode: .delete, selected: true, quit: quit)]
+                    : section == .clutter && !context.options.smart ? try (1...3).map { n in
+                        let path = home + "/Documents/copy \(n)"
+                        try FileManager.default.createDirectory(atPath: home + "/Documents", withIntermediateDirectories: true)
+                        try Data(count: 900).write(to: URL(fileURLWithPath: path))
+                        return FoundItem(path: path, name: "copy \(n)", bytes: 900, mode: .trash, set: "s")
+                    } : []
                 return ScanFindings(groups: [ItemGroup(id: section == .cleanup ? "caches" : "g", title: "G", items: items)])
             }
         }
@@ -50,6 +56,17 @@ private struct Scanner: SectionScanner {
 }
 
 @MainActor @Suite struct ModelTests {
+    @Test func theLastCopyCannotBeTickedAlsoWhenASearchHidesTheOthers() async throws {
+        let rig = try Rig(), model = rig.model
+        await model.scan(.clutter)?.value
+        model.review(.clutter)
+        let list = try #require(model.manager), copies = list.rows
+        #expect(list.tick(copies[0], true) && list.tick(copies[1], true))
+        list.query = "copy 3"
+        #expect(list.rows.count == 1 && list.headings[copies[2].id] == "1 of 3 copies · one always stays")
+        #expect(!list.tick(copies[2], true) && !model.here.ticked.contains(copies[2].id))
+        #expect(list.tick(copies[0], false) && list.tick(copies[2], true))
+    }
     @Test func aScanTicksWhatIsPreselectedAndCleanRemovesIt() async throws {
         let rig = try Rig(), model = rig.model
         model.open(.cleanup)

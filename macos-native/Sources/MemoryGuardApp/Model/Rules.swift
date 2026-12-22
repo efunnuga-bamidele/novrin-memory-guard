@@ -54,6 +54,37 @@ enum Rules {
         return out
     }
 
+    /// A set of photos that only look alike, not of copies; `CareService` tells them apart by the same names.
+    static func isSimilar(_ set: String) -> Bool { set.count > 1 && set.first == "p" && set.dropFirst().allSatisfy { ("0"..."9").contains($0) } }
+
+    /// What may not be ticked now, because one of each set always stays. Counted as `CareService` does: a copy goes wherever its
+    /// path is ticked, also in another group; a similar photo only when it is ticked in its own list.
+    static func lastCopies(_ items: [CareItem], _ ticked: Set<ItemID>) -> Set<ItemID> {
+        let going = Set(items.filter { ticked.contains($0.id) }.compactMap(\.path))
+        var left: [String: [CareItem]] = [:]
+        for item in items where !ticked.contains(item.id) {
+            if let set = item.set, isSimilar(set) || !going.contains(item.path ?? "") { left[set, default: []].append(item) }
+        }
+        let last = left.filter { $0.value.count == 1 }
+        let paths = Set(last.filter { !isSimilar($0.key) }.compactMap { $0.value[0].path })
+        return Set(last.map { $0.value[0].id }).union(items.filter { paths.contains($0.path ?? "") }.map(\.id))
+    }
+    static func whyLast(_ item: CareItem) -> String {
+        item.set.map(isSimilar) == true ? "The last of its set, so it stays" : "The last copy, so it stays"
+    }
+
+    /// The line above each set, by the set's first row. It counts the whole set, also when a search shows only some of it.
+    static func headings(_ rows: [CareItem], of items: [CareItem]) -> [ItemID: String] {
+        func count(_ items: [CareItem]) -> [String: Int] { Dictionary(items.compactMap(\.set).map { ($0, 1) }, uniquingKeysWith: +) }
+        let all = count(items), shown = count(rows)
+        var seen = Set<String>(), out: [ItemID: String] = [:]
+        for row in rows {
+            guard let set = row.set, seen.insert(set).inserted, let some = shown[set], let whole = all[set] else { continue }
+            out[row.id] = "\(some < whole ? "\(some) of " : "")\(whole) \(isSimilar(set) ? "similar photos" : "copies") · one always stays"
+        }
+        return out
+    }
+
     /// The manager's list. Duplicate sets stay together whatever the order.
     static func list(_ items: [CareItem], query: String = "", sort: SortOrder = .size, kind: ItemKind? = nil,
                      only: Set<ItemID>? = nil) -> [CareItem] {

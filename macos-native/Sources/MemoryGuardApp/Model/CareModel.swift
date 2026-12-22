@@ -53,6 +53,8 @@ struct Finish: Sendable {
     private(set) var onlyTicked = false
     /// Everything that matches, in order. Kept, so that ticking one of 20,000 files does not sort them again.
     private(set) var rows: [CareItem] = []
+    /// The line above the first row of each set of copies.
+    private(set) var headings: [ItemID: String] = [:]
     private(set) var shown = 200
     @ObservationIgnored private let state: SectionState
 
@@ -67,6 +69,15 @@ struct Finish: Sendable {
     func refresh() {
         shown = 200
         rows = Rules.list(current?.items ?? [], query: query, sort: sort, kind: kind, only: onlyTicked ? state.ticked : nil)
+        headings = Rules.headings(rows, of: current?.items ?? [])
+    }
+    /// What may not be ticked now: the last of its set, whatever the list shows.
+    var lastCopies: Set<ItemID> { Rules.lastCopies(state.result?.items() ?? [], state.ticked) }
+    /// Ticks or unticks one row; false when it has to stay as it is.
+    @discardableResult func tick(_ item: CareItem, _ on: Bool) -> Bool {
+        guard on else { return state.ticked.remove(item.id) != nil }
+        guard Rules.isTickable(item), !lastCopies.contains(item.id) else { return false }
+        return state.ticked.insert(item.id).inserted
     }
     var allTicked: Bool {
         let target = Rules.tickAll(rows, state.ticked, on: true)
