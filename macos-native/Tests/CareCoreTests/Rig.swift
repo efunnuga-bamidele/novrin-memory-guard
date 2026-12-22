@@ -53,13 +53,14 @@ final class Rig: Sendable {
     let home: TempHome
     let trashed = Box<[String]>([])
     let asked = Box<[ConfirmPrompt]>([])
+    let logged = Box<[String]>([])
     let answer: Box<@Sendable () async -> Bool>
     let service: CareService
 
     init(answer: @escaping @Sendable () async -> Bool = { true }, openApps: @escaping @Sendable () async -> Set<String>? = { nil },
          synced: @escaping @Sendable (TempHome) -> [String] = { _ in [] }, refuse: @escaping @Sendable (String) -> Bool = { _ in false },
          scan: @escaping @Sendable (TempHome, CareSection) async throws -> [ItemGroup<FoundItem>]) throws {
-        let home = try TempHome(), trashed = trashed, asked = asked, answer = Box(answer)
+        let home = try TempHome(), trashed = trashed, asked = asked, logged = logged, answer = Box(answer)
         self.home = home
         self.answer = answer
         let deps = CareDependencies(home: home.path, run: ToolRunner { _, _, _ in nil }, trash: { path in
@@ -69,7 +70,7 @@ final class Rig: Sendable {
         }, confirm: { question in
             asked.update { $0.append(question) }
             return await answer.value()
-        }, openApps: openApps, syncedFolders: { synced(home) })
+        }, openApps: openApps, syncedFolders: { synced(home) }, log: { text, bytes in logged.update { $0.append("\(text) \(bytes)") } })
         let scanners = CareSection.allCases.map { section in
             (section, FakeScanner { _ in ScanFindings(groups: try await scan(home, section), limits: ["Desktop could not be read."]) })
         }

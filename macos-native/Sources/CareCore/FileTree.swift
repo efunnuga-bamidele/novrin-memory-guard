@@ -64,14 +64,20 @@ public enum FileTree {
 
     /// Disk use of a file or folder in bytes; a hard-linked file counts once.
     public static func size(of path: String, onError: (String, Errno) -> Void = { _, _ in }) throws(CancellationError) -> Int {
-        guard let top = try? FileStat(at: path) else { return 0 }
-        var total = top.used, seen = Set<ino_t>()
+        try measure(path, onError: onError).bytes
+    }
+
+    /// Disk use in bytes, and how many files and folders there are, itself included.
+    static func measure(_ path: String, onError: (String, Errno) -> Void = { _, _ in }) throws(CancellationError) -> (bytes: Int, count: Int) {
+        guard let top = try? FileStat(at: path) else { return (0, 0) }
+        var total = top.used, count = 1, seen = Set<ino_t>()
         try walk(path, onError: onError) { entry in
+            count += 1
             if entry.stat.isFile, entry.stat.raw.st_nlink > 1, !seen.insert(entry.stat.raw.st_ino).inserted { return .enter }
             total += entry.stat.used
             return .enter
         }
-        return total
+        return (total, count)
     }
 
     /// The direct children of a folder, by name. `onError` is told when the folder, or one of them, cannot be read.

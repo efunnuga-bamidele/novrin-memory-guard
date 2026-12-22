@@ -48,6 +48,7 @@ private struct CleanupPass {
     var draft: SystemScan.Draft
 
     private static let day: TimeInterval = 24 * 3600
+    private static let notWhole = "Memory Guard could not read all of it, so it stays."
     private static let openNow = "Open now: quit it first for a full clean"
     /// Folders of ~/Library/Caches that hold downloads or builds, slow to get back. Lower case.
     private static let developerCaches: Set = ["homebrew", "electron", "electron-builder", "ms-playwright", "ms-playwright-go", "pip", "cocoapods",
@@ -201,8 +202,10 @@ private struct CleanupPass {
             draft.failed([group], what, many: true, error)
         }
         if !keepsAll, isClosed || (isWhole && bytes == 0) { return } // unreadable (said in limits), or empty
+        // Deleting for good would take the part that can be reached and leave the rest.
+        let blocked = refusal ?? (mode == .delete && !isWhole ? Self.notWhole : nil)
         draft.add(FoundItem(path: path, name: name, bytes: bytes, detail: detail ?? owner.detail, mode: mode,
-                            selected: owner.select && isWhole && refusal == nil, blocked: refusal, date: date, quit: owner.quit), to: group)
+                            selected: owner.select && isWhole && blocked == nil, blocked: blocked, date: date, quit: owner.quit), to: group)
     }
 
     private func at(_ rel: String) -> String { SystemScan.join(context.home, rel) }

@@ -61,6 +61,7 @@ public struct RemovalReport: Sendable {
     }
     /// Every item that left the lists, also where the same file was listed twice.
     public var removed: [ItemID] = []
+    /// What was removed, also the part of an item that is in `failed` because the rest of it stayed.
     public var bytes = 0
     public var failed: [Failure] = []
 }
@@ -140,7 +141,7 @@ public actor CareService {
         var identity: FileIdentity?
     }
     private struct Listed {
-        let item: CareItem
+        var item: CareItem
         let identity: FileIdentity?
         var target: Target? { item.path.map { Target(path: $0, mode: item.mode, identity: identity) } }
     }
@@ -288,7 +289,7 @@ public actor CareService {
         guard await deps.confirm(Self.question(chosen.map(\.item))) else { return .declined }
 
         let synced = await deps.syncedFolders(), plans = plan(chosen, ticked)
-        var report = RemovalReport(), gone = 0, keptApps = Set<String>()
+        var report = RemovalReport(), gone = 0, partly = 0, keptApps = Set<String>()
         var apps: Set<String>?, asked: Date?
         for (n, choice) in chosen.enumerated() {
             let item = choice.item, plan = plans[PathKey(choice.target.path)]!
@@ -310,6 +311,12 @@ public actor CareService {
                 report.failed.append(.init(id: choice.id, name: item.name, reason: reason))
                 if item.finding.isApp, let app = item.appID { keptApps.insert(app) }
                 continue
+            case .partly(let part):
+                report.failed.append(.init(id: choice.id, name: item.name, reason: "\(Reason.onlyPart) \(part.cause.removalReason)"))
+                report.bytes += part.freed
+                partly += 1
+                report.removed += forget(plan.ids, partOf: choice.target.path, left: part.left)
+                continue
             case .removed:
                 report.bytes += item.bytes
                 gone += 1
@@ -318,11 +325,29 @@ public actor CareService {
             report.removed += plan.ids // also where it is listed again
             plan.ids.forEach { items[$0] = nil }
         }
-        if gone > 0 { deps.log("Removed \(gone) \(gone == 1 ? "item" : "items").", report.bytes) }
+        func count(_ n: Int) -> String { "\(n) \(n == 1 ? "item" : "items")" }
+        let done = (gone > 0 ? ["Removed \(count(gone))."] : []) + (partly > 0 ? ["Removed only part of \(count(partly))."] : [])
+        if !done.isEmpty { deps.log(done.joined(separator: " "), report.bytes) }
         return .finished(report)
     }
 
-    private enum Fate { case removed, alreadyGone, kept(String) }
+    /// After a delete that stopped part-way: takes what went off the lists, and gives what stayed its new size, so that
+    /// a second try does not count the same bytes again.
+    private func forget(_ ids: [ItemID], partOf path: String, left: Int) -> [ItemID] {
+        ids.filter { id in
+            guard var listed = items[id], let own = listed.item.path else { return false }
+            if TrashCan.isMissing(own) { items[id] = nil; return true }
+            if own.sameBytes(as: path) {
+                var finding = listed.item.finding
+                finding.bytes = left
+                listed.item = CareItem(id: id, section: listed.item.section, finding: finding)
+                items[id] = listed
+            }
+            return false
+        }
+    }
+
+    private enum Fate { case removed, alreadyGone, partly(Target.Partial), kept(String) }
 
     /// The last checks and the removal itself, back to back and off the actor, so that a large folder holds up nothing.
     private nonisolated static func take(_ target: Target, others: [[Target]], lastCopy: String, home: String,
@@ -331,11 +356,11 @@ public actor CareService {
         guard others.allSatisfy({ $0.contains(where: \.survives) }) else { return .kept(lastCopy) }
         do {
             switch target.mode {
-            case .delete: try target.delete()
+            case .delete: try target.deleteTellingPart()
             case .trash: try await trash(target.path)
             }
             return .removed
-        } catch { return .kept(error.removalReason) }
+        } catch let part as Target.Partial { return .partly(part) } catch { return .kept(error.removalReason) }
     }
 
     /// One file can be listed in several groups: each path goes, and is counted, once, and not when a folder around

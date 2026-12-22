@@ -11,6 +11,7 @@ enum Reason {
     static let unopened = "Memory Guard is not allowed to open it."
     static let refused = "macOS did not allow it."
     static let failed = "It could not be removed."
+    static let onlyPart = "Only part of it was deleted."
     static let appKept = "The app was not removed, so its data was kept."
     static let lastCopy = "It is the last copy, so it was kept."
     static let holdsLastCopy = "It is, or holds, the last copy of a duplicate file, so it was kept."
@@ -77,6 +78,23 @@ struct Target: Sendable {
         guard let identity, let stat = try? FileStat(at: path) else { return false }
         let now = FileIdentity(stat)
         return identity.isSameFile(as: now) && identity.hasSameContent(as: now)
+    }
+
+    /// A permanent delete that stopped part-way: what it freed, and what is left.
+    struct Partial: Error {
+        let freed: Int
+        let left: Int
+        let cause: Errno
+    }
+
+    /// Deletes for good. When that fails after some of it already went, it throws `Partial` instead of the bare error.
+    func deleteTellingPart() throws {
+        let before = try FileTree.measure(path)
+        do { try delete() } catch {
+            let after = try FileTree.measure(path)
+            if after.count >= before.count { throw error } // nothing went
+            throw Partial(freed: max(0, before.bytes - after.bytes), left: after.bytes, cause: error)
+        }
     }
 
     /// Deletes for good, with everything inside; links inside go as links.
