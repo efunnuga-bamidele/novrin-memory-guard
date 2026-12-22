@@ -1,0 +1,164 @@
+import AppKit
+import CareCore
+import SwiftUI
+
+/// The review manager: areas on the left, filters next to them, the files on the right. A light sheet of paper over the section.
+struct ReviewPage: View {
+    let model: CareModel
+    @Bindable var manager: ReviewManager
+    @State private var picked: ItemID?
+    @FocusState private var isSearching: Bool
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var state: SectionState { model.state(manager.section) }
+    private let line = Color.black.opacity(0.09)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header.frame(height: 54)
+            line.frame(height: 1)
+            HStack(spacing: 0) {
+                areas.frame(width: 196)
+                line.frame(width: 1)
+                filters.frame(width: 212)
+                line.frame(width: 1)
+                files.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            line.frame(height: 1)
+            footer.frame(height: 60)
+        }
+        .foregroundStyle(Color(red: 0.11, green: 0.1, blue: 0.19))
+        .background(Color(red: 0.985, green: 0.982, blue: 0.993))
+        .clipShape(.rect(cornerRadius: 18, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.7)) }
+        .shadow(color: .black.opacity(0.35), radius: 30, y: 14)
+        .environment(\.colorScheme, .light).tint(theme.glow.color)
+        .accessibilityElement(children: .contain).accessibilityLabel("Review")
+    }
+
+    private var header: some View {
+        ZStack {
+            Text(model.pages[manager.section]!.title).font(.system(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            HStack(spacing: Space.m) {
+                Button { model.closeManager() } label: { Label("Back", systemImage: "chevron.left").font(Type.strong).padding(Space.s).contentShape(.rect) }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
+                Spacer()
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField("Search", text: $manager.query).textFieldStyle(.plain).focused($isSearching)
+                }
+                .font(Type.body).padding(.horizontal, 10).frame(width: 190, height: 30).background(.black.opacity(0.055), in: .capsule)
+                .background { Button("") { isSearching = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
+                Picker("Sort by", selection: $manager.sort) { ForEach(SortOrder.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.menu).fixedSize().font(Type.body)
+            }
+        }
+        .padding(.horizontal, Space.m)
+    }
+
+    private func row(_ title: String, _ value: String, _ isOn: Bool, isUnread: Bool = false, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            HStack(spacing: Space.s) {
+                Text(title).fontWeight(isOn ? .semibold : .medium).lineLimit(2).multilineTextAlignment(.leading)
+                if isUnread { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(.orange).accessibilityLabel("Not fully checked") }
+                Spacer(minLength: 4)
+                Text(value).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+            }
+            .font(Type.body).padding(.horizontal, 10).padding(.vertical, Space.s)
+            .background(isOn ? theme.glow.color.opacity(0.16) : .clear, in: .rect(cornerRadius: 9, style: .continuous)).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+    private var areas: some View {
+        ScrollView { VStack(spacing: 2) {
+            ForEach(state.result?.groups ?? []) { group in
+                row(group.title, group.isUnread && group.items.isEmpty ? "–" : Rules.size(group.items), group.id == manager.group, isUnread: group.isUnread) { manager.open(group.id) }
+            }
+        }.padding(12).animation(Motion.slide(reduced), value: manager.group) }
+    }
+    private var filters: some View {
+        let items = manager.current?.items ?? []
+        return ScrollView { VStack(alignment: .leading, spacing: 2) {
+            Text(manager.current?.title ?? "").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 10).padding(.top, 6)
+            if let note = manager.current?.note, !note.isEmpty { Text(note).font(.system(size: 12)).lineSpacing(2).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.top, 4) }
+            Spacer().frame(height: Space.s)
+            row("All", Rules.size(items), manager.kind == nil && !manager.onlyTicked) { manager.filter() }
+            row("Selected", Rules.size(items.filter { state.ticked.contains($0.id) }), manager.onlyTicked) { manager.filter(onlyTicked: true) }
+            ForEach(Rules.kinds(items), id: \.self) { kind in row(kind.rawValue, Rules.size(items.filter { $0.kind == kind }), manager.kind == kind) { manager.filter(kind: kind) } }
+        }.padding(12) }
+    }
+
+    @ViewBuilder private var files: some View {
+        let rows = manager.rows, can = rows.contains(where: Rules.isTickable)
+        VStack(spacing: 0) {
+            if can {
+                Toggle(isOn: Binding(get: { manager.allTicked }, set: { manager.tickAll($0) })) { Text(rows.contains { $0.set != nil && Rules.isTickable($0) } ? "Select all but one copy of each" : "Select all").font(Type.strong) }
+                    .toggleStyle(TickStyle(onLight: true)).disabled(state.isRemoving).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).frame(height: 42)
+            }
+            if rows.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: manager.current?.isUnread == true ? "lock" : manager.query.isEmpty ? "tray" : "magnifyingglass").font(.system(size: 30, weight: .light))
+                    Text(Look.emptyList(manager.current, query: manager.query)).font(Type.body)
+                }
+                .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(selection: $picked) {
+                    ForEach(rows.prefix(manager.shown)) { FileRow(item: $0, state: state, theme: theme).tag($0.id).listRowSeparator(.hidden) }
+                    if rows.count > manager.shown { Button("Show more (\((rows.count - manager.shown).formatted()) left)") { manager.showMore() }.frame(maxWidth: .infinity).listRowSeparator(.hidden) }
+                }
+                .listStyle(.inset).scrollContentBackground(.hidden).disabled(state.isRemoving)
+                .onKeyPress(.space) { // the arrows choose a row, Space ticks it
+                    guard let picked, let item = rows.first(where: { $0.id == picked }), Rules.isTickable(item) else { return .ignored }
+                    if state.ticked.remove(picked) == nil { state.ticked.insert(picked) }
+                    return .handled
+                }
+            }
+        }
+    }
+
+    private var footer: some View {
+        let items = state.result?.items().filter { state.ticked.contains($0.id) } ?? [], files = Rules.once(items)
+        let path = manager.rows.first { $0.id == picked }?.path
+        return HStack(spacing: Space.l) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(files.isEmpty ? "No items selected" : "\(Rules.plural(files.count, "item")) selected · \(Rules.size(files))").font(Type.strong).monospacedDigit().contentTransition(.numericText())
+                    .animation(.easeOut(duration: 0.25), value: files.count)
+                if let path { Text(path).font(Type.small).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
+            }
+            Spacer()
+            if state.isRemoving { Spinner(color: theme.glow.cg()).frame(width: 16, height: 16) }
+            Button(state.isRemoving ? "Removing…" : "Remove") { let ids = items.map(\.id); Task { await model.remove(ids, in: manager.section) } }
+                .buttonStyle(FilledButtonStyle()).disabled(items.isEmpty || state.isRemoving)
+        }
+        .padding(.horizontal, Space.l)
+    }
+}
+
+private struct FileRow: View {
+    let item: CareItem, state: SectionState, theme: Theme
+    @State private var isOver = false
+    @Environment(\.shellActions) private var actions
+    var body: some View {
+        let blocked = item.blocked != nil
+        HStack(spacing: 12) {
+            Toggle("Select \(item.name)", isOn: Binding(get: { state.ticked.contains(item.id) }, set: { if $0 { state.ticked.insert(item.id) } else { state.ticked.remove(item.id) } }))
+                .toggleStyle(TickStyle(onLight: true)).labelStyle(.titleOnly).frame(width: 19, alignment: .leading).clipped().disabled(blocked)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).fontWeight(.semibold).foregroundStyle(blocked ? .secondary : .primary)
+                Text(item.blocked.flatMap { $0.isEmpty ? nil : $0 } ?? item.detail ?? Rules.place(item.path)).font(Type.small).foregroundStyle(.secondary)
+            }
+            .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+            if let path = item.path {
+                Button { actions.reveal(path) } label: { Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold)).frame(width: 24, height: 24).contentShape(.rect) }
+                    .buttonStyle(.plain).foregroundStyle(theme.glow.color).opacity(isOver ? 1 : 0.35).help("Show in Finder").accessibilityLabel("Show \(item.name) in Finder")
+            }
+            if let date = item.date { Text(date.formatted(.dateTime.day().month(.abbreviated).year())).foregroundStyle(.secondary) }
+            Text(item.bytes > 0 ? ByteText.short(item.bytes) : "–").fontWeight(.semibold).monospacedDigit().frame(width: 68, alignment: .trailing)
+        }
+        .font(Type.body).frame(height: 46).onHover { isOver = $0 }
+        .contextMenu {
+            if let path = item.path {
+                Button("Show in Finder") { actions.reveal(path) }
+                Button("Copy Path") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(path, forType: .string) }
+            }
+        }
+    }
+}

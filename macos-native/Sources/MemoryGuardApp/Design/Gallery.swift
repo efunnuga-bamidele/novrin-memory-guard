@@ -1,8 +1,135 @@
 #if DEBUG
 import AppKit
+import CareCore
+@testable import CareScanners // its data types have no public initialisers
+import SwiftUI
 
 /// Shows the window with made-up results, for looking at the design. Debug builds only.
+/// `swift run DesignGallery [section] [state] [WIDTHxHEIGHT]`; the states are in `Scene`.
+/// Its files are in a made-up home in the temporary folder that goes when the gallery quits.
 @MainActor public enum Gallery {
-    public static func run() { NSApplication.shared.run() }
+    enum Scene: String, CaseIterable { case start, scan, error, results, nothing, unread, review, removing, reviewremoving, failures, done, toast }
+
+    public static func run() {
+        let words = CommandLine.arguments.dropFirst(), app = NSApplication.shared
+        let id = words.compactMap(SectionID.init).first ?? .smart, scene = words.compactMap(Scene.init).first ?? .start
+        let size = words.compactMap { w -> CGSize? in let n = w.split(separator: "x").compactMap { Double($0) }; return n.count == 2 ? CGSize(width: n[0], height: n[1]) : nil }.first ?? CGSize(width: 1200, height: 740)
+        guard let stand = try? Stand(scene) else { print("The made-up home could not be made."); return }
+        app.setActivationPolicy(.accessory)
+        signal(SIGTERM, SIG_IGN); signal(SIGINT, SIG_IGN)
+        let ends = [SIGTERM, SIGINT].map { DispatchSource.makeSignalSource(signal: $0, queue: .main) }
+        let leave: @MainActor @Sendable () -> Void = { stand.clear(); exit(0) }
+        for end in ends { end.setEventHandler { MainActor.assumeIsolated { leave() } }; end.resume() }
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden; window.isReleasedWhenClosed = false
+        let model = stand.model
+        let actions = ShellActions(reveal: { model.say("Would show \($0)") }, openPrivacy: { model.say("Would open \($0.rawValue)") })
+        window.contentView = NSHostingView(rootView: RootView(model: model).environment(\.shellActions, actions))
+        window.setContentSize(size); window.center(); window.orderFrontRegardless()
+        let closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in MainActor.assumeIsolated { leave() } }
+        print("pid \(getpid()) window \(window.windowNumber)"); fflush(stdout)
+        Task { await stand.show(id, scene) }
+        withExtendedLifetime((ends, closing)) { app.run() }
+    }
+
+    /// The model over the real service, a made-up home and made-up scanners.
+    @MainActor private final class Stand {
+        let home: String, model: CareModel
+        private final class Link: @unchecked Sendable { @MainActor weak var model: CareModel? }
+
+        init(_ scene: Scene) throws {
+            let made = NSTemporaryDirectory() + "mg-gallery-\(UUID().uuidString)"
+            try FileManager.default.createDirectory(atPath: made, withIntermediateDirectories: true)
+            guard let real = realpath(made, nil) else { throw CocoaError(.fileNoSuchFile) }
+            let home = String(cString: real); free(real); self.home = home
+            var scanners: [CareSection: any SectionScanner] = [:]
+            for section in CareSection.allCases { scanners[section] = Made(section: section, scene: scene) }
+            let link = Link()
+            model = CareModel(service: CareService(CareDependencies(home: home, run: ToolRunner { _, _, _ in nil }, trash: { path in
+                if scene == .failures, path.hasSuffix("1") || path.hasSuffix("4.dmg") { throw CareError("The file is locked.") }
+                try FileManager.default.removeItem(atPath: path)
+            }, confirm: { _ in
+                if scene == .removing || scene == .reviewremoving { try? await Task.sleep(for: .seconds(3600)) }
+                return true
+            }, openApps: { scene == .failures ? ["firefox"] : [] }, syncedFolders: { [] }, progress: { p in Task { @MainActor in link.model?.progress(p) } }), scanners: scanners))
+            link.model = model
+        }
+        func clear() { try? FileManager.default.removeItem(atPath: home) }
+
+        func show(_ id: SectionID, _ scene: Scene) async {
+            model.open(id)
+            guard scene != .start, id != .memory else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            let scan = model.scan(id)
+            guard scene != .scan else { return }
+            await scan?.value
+            let all = model.state(id).result.map { Rules.tickAll(Rules.once($0.items()), [], on: true) } ?? []
+            switch scene {
+            case .review: model.review(id == .smart ? .cleanup : id)
+            case .reviewremoving: model.review(id == .smart ? .cleanup : id); model.here.ticked.formUnion(all); await model.remove(Array(model.here.ticked), in: model.current)
+            case .removing: if id != .smart { model.here.ticked.formUnion(all) }; await model.remove(model.chosen(id), in: id)
+            case .done, .failures: await model.remove(id == .smart ? model.chosen(.smart) : Array(all), in: id)
+            case .toast: model.say("Novrin Shield could not be opened. Is it still installed?")
+            default: break
+            }
+        }
+    }
+
+    private struct Made: SectionScanner {
+        let section: CareSection, scene: Scene
+        func scan(_ context: ScanContext) async throws -> ScanFindings {
+            let steps = ["Library/Caches/com.example.studio", "Library/Logs/Reports", "Library/Application Support/Atelier", "Downloads/Holiday pictures"]
+            if scene == .scan {
+                for n in 1..<100_000 { context.progress(steps[n / 6 % steps.count], section == .protection ? nil : min(0.68, Double(n) * 0.02)); try await Task.sleep(for: .milliseconds(120)); if context.options.smart, n > 14, section != .apps { break } }
+            }
+            if scene == .error { throw CareError("Your home folder could not be read.") }
+            let unread = scene == .unread, limits = unread ? ["Safari could not be read. Allow Full Disk Access for Memory Guard to include it.", "Library/Mail could not be read."] : []
+            if scene == .nothing || unread { return try await answer(context.home, items: false, unread: unread ? ["caches", "Safari"] : [], limits: limits) }
+            return try await answer(context.home, items: true, unread: section == .cleanup ? ["mail"] : [], limits: section == .cleanup ? ["Library/Mail could not be read. Allow Full Disk Access for Memory Guard to include it."] : [])
+        }
+        private func answer(_ home: String, items: Bool, unread: Set<String>, limits: [String]) async throws -> ScanFindings {
+            func put(_ rel: String, _ name: String, _ mb: Double, _ mode: RemovalMode = .trash, on: Bool = false, detail: String? = nil, set: String? = nil, days: Int = 40, kind: ItemKind? = nil, quit: String? = nil, app: String? = nil, blocked: String? = nil, meta: (any Sendable)? = nil) throws -> FoundItem {
+                let url = URL(fileURLWithPath: home + "/" + rel)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("made up".utf8).write(to: url)
+                return FoundItem(path: url.path, name: name, bytes: Int(mb * 1e6), detail: detail, mode: mode, selected: on, blocked: blocked, set: set, date: Date(timeIntervalSinceNow: -86400 * Double(days)), kind: kind, quit: quit, appID: app, meta: meta)
+            }
+            func group(_ id: String, _ title: String, _ note: String? = nil, _ found: () throws -> [FoundItem]) rethrows -> ItemGroup<FoundItem> { ItemGroup(id: id, title: title, note: note, items: items ? try found() : []) }
+            let names = ["Atelier", "Tidewater", "Paperlane", "Lumen Notes", "Orchard Mail", "Field Recorder", "Northwind", "Kestrel"]
+            switch section {
+            case .cleanup:
+                return ScanFindings(groups: [
+                    try group("caches", "App caches", "Files that apps keep to be quicker. They make them again when they need them.") { try names.enumerated().map { try put("Library/Caches/com.example.\($0)", $1, [812, 640.2, 388, 120, 96, 44.6, 12, 3.1][$0], .delete, on: $0 < 6, detail: "com.example.\($1.lowercased().filter { $0 != " " })") } },
+                    try group("browser", "Browser caches", "Copies of web pages.") { [try put("Library/Caches/Firefox1", "Firefox", 734, .delete, on: true, quit: "firefox"), try put("Library/Caches/Fjord", "Fjord Browser", 220, .delete, on: true)] },
+                    try group("logs", "Logs") { try (0..<5).map { try put("Library/Logs/log\($0).log", "Report \($0 + 1).log", 18 - Double($0) * 3, .delete, on: true) } },
+                    try group("developer", "Developer leftovers", "Made again by the next build, which then takes longer.") { try (0..<3).map { try put("Library/Developer/Xcode/DerivedData/Project\($0)", "Project \($0 + 1)", 2400 - Double($0) * 700, .delete) } },
+                    ItemGroup(id: "mail", title: "Mail copies", note: "Attachments that Mail saved a second time.", items: []),
+                    try group("trash", "Trash", "What you have already thrown away.") { [try put(".Trash/Old.zip", "Old.zip", 1460, .delete)] },
+                ], limits: limits, data: CleanupData(unread: unread))
+            case .protection:
+                let data = ProtectionData(shield: .init(isInstalled: false, path: ""), permissions: [("disk", "Full Disk Access"), ("camera", "Camera"), ("microphone", "Microphone"), ("screen", "Screen Recording"), ("accessibility", "Accessibility"), ("location", "Location"), ("automation", "Automation")].map { .init(id: $0.0, name: $0.1) }, unread: unread)
+                return ScanFindings(groups: [
+                    try group("Safari", "Safari", "History and cookies. Bookmarks and passwords are never offered.") { [try put("Library/Safari/History.db", "Browsing history", 48, .delete, kind: "history"), try put("Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies", "Cookies", 2.4, .delete, kind: .cookies)] },
+                    try group("Firefox", "Firefox") { [try put("Library/Application Support/Firefox/Profiles/a/cookies.sqlite", "Cookies", 6.1, .delete, kind: .cookies, quit: "firefox"), try put("Library/Application Support/Firefox/Profiles/a/places.sqlite", "Browsing history", 31, .delete, kind: "history", blocked: "Kept with your bookmarks, so it cannot be removed here.")] },
+                ], limits: limits, data: data)
+            case .performance:
+                return ScanFindings(groups: [try group("agents", "Background items") { try names.prefix(5).enumerated().map { try put("Library/LaunchAgents/\($0).plist", $1, 0.01, blocked: "") } }], limits: limits, data: PerformanceData(tasks: [], uptimeDays: 12))
+            case .apps:
+                return ScanFindings(groups: [
+                    try group(AppsScanner.uninstallGroup, "Uninstall apps", "An app goes to the Trash together with its data.") { try names.enumerated().flatMap { n, name in
+                        [try put("Applications/\(name).app/Contents/Info.plist", name, [2140, 980, 733, 412, 268, 121, 64, 22][n], detail: "Version \(n + 1).\(n * 3 % 7)", days: n * 40 + 3, kind: .app, app: "com.example.\(n)"), try put("Library/Application Support/\(name)", "\(name) data", 60 + Double(n) * 9, kind: "Data", app: "com.example.\(n)")] } },
+                    try group(AppsScanner.leftoversGroup, "Leftovers", "Data of apps that are no longer here.") { try (0..<6).map { try put("Library/Application Support/Gone\($0)", ["Sundial", "Pocket Draft", "Marble", "Quillworks", "Tern", "Old Sync"][$0], 210 - Double($0) * 32) } },
+                ], limits: limits)
+            case .clutter:
+                return ScanFindings(groups: [
+                    try group("duplicates", "Duplicates", "The same file more than once. One copy always stays.") { try (0..<8).map { try put("Documents/Set\($0 / 2)/Copy \($0 % 2 + 1).mov", "Harbour walk \($0 / 2 + 1).mov", 340 - Double($0 / 2) * 70, set: "d\($0 / 2)") } },
+                    try group("similar", "Similar photos") { try (0..<6).map { try put("Pictures/Shot\($0).heic", "IMG_20\($0 + 14).heic", 4.2, set: "p\($0 / 3)") } },
+                    try group("large", "Large and old files") { try (0..<4).map { try put("Movies/Take\($0).mov", "Interview take \($0 + 1).mov", 5200 - Double($0) * 1100, days: 400) } },
+                    try group("downloads", "Old downloads") { try (0..<5).map { try put("Downloads/Installer\($0).dmg", "Installer \($0 + 1).dmg", 190 - Double($0) * 20) } },
+                ], limits: limits, data: ClutterData(smart: false))
+            case .lens: return ScanFindings(groups: [try group("tree", "Files and folders") { [try put("Movies/All.mov", "Movies", 9000)] }], limits: limits)
+            }
+        }
+    }
 }
 #endif
