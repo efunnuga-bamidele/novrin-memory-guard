@@ -129,7 +129,28 @@ import SwiftUI
                     try group("large", "Large and old files") { try (0..<4).map { try put("Movies/Take\($0).mov", "Interview take \($0 + 1).mov", 5200 - Double($0) * 1100, days: 400) } },
                     try group("downloads", "Old downloads") { try (0..<5).map { try put("Downloads/Installer\($0).dmg", "Installer \($0 + 1).dmg", 190 - Double($0) * 20) } },
                 ], limits: limits, data: ClutterData(smart: false))
-            case .lens: return ScanFindings(groups: [try group("tree", "Files and folders") { [try put("Movies/All.mov", "Movies", 9000)] }], limits: limits)
+            case .lens:
+                func node(_ path: String, _ mb: Double, _ kids: [LensNode] = [], rest: Double = 0, unread: Bool = false, partial: Bool = false) throws -> LensNode {
+                    let whole = home + "/" + path, isFolder = !kids.isEmpty || rest > 0 || unread
+                    if isFolder { try FileManager.default.createDirectory(atPath: whole, withIntermediateDirectories: true) } else { _ = try put(path, "", mb) }
+                    return LensNode(path: whole, name: (path as NSString).lastPathComponent, bytes: Int((mb + rest) * 1e6) + kids.reduce(0) { $0 + $1.bytes }, isDirectory: isFolder, children: kids.sorted { $0.bytes > $1.bytes },
+                                    rest: Int(rest * 1e6), restCount: rest > 0 ? 212 : 0, isUnread: unread, isPartial: partial)
+                }
+                var kids: [LensNode] = !unread.isEmpty && !items ? [try node("Safari", 0, unread: true), try node("Desktop", 0, unread: true)] : []
+                if items {
+                    let deep = try node("Movies/Harbour/Rushes", 0, (0..<30).map { try node("Movies/Harbour/Rushes/Take \($0).mov", 2600 / Double($0 + 1)) }, rest: 300)
+                    kids = [try node("Movies", 0, [try node("Movies/Harbour", 0, [deep, try node("Movies/Harbour/Final cut of the harbour film with sound.mov", 6400)]), try node("Movies/Interview.mov", 9200)], rest: 90),
+                            try node("Library", 0, [try node("Library/Caches", 0, rest: 5200), try node("Library/Mail", 0, unread: true), try node("Library/Application Support", 0, rest: 11800)], partial: true),
+                            try node("Pictures", 0, names.enumerated().map { try node("Pictures/\($1)", 3000 / Double($0 + 1)) }, rest: 640), try node("Documents", 0, [try node("Documents/Thesis", 0, rest: 1900)], rest: 420),
+                            try node("Downloads", 0, (0..<12).map { try node("Downloads/Installer \($0).dmg", 900 - Double($0) * 60) }), try node(".cargo", 0, rest: 2700), try node(".docker", 0, [try node(".docker/image.raw", 4100)]),
+                            try node("Old machine backup before the move to Lisbon.dmg", 7300), try node("Backups", 0, unread: true), try node(".zsh_history.bak", 24)]
+                    kids += try (0..<16).map { try node("Project \($0 + 1)", 0, rest: 1400 / Double($0 + 1)) }
+                }
+                var tree = LensNode(path: home, name: "Home", bytes: kids.reduce(items ? 730_000_000 : 0) { $0 + $1.bytes }, isDirectory: true, children: kids.sorted { $0.bytes > $1.bytes }, rest: items ? 730_000_000 : 0, restCount: items ? 84 : 0)
+                tree.isPartial = items || !unread.isEmpty
+                let found = tree.descendants.map { FoundItem(path: $0.path, name: $0.name, bytes: $0.bytes, mode: .trash, blocked: $0.isUnread ? "Memory Guard could not look inside, so it stays where it is." : nil) }
+                return ScanFindings(groups: [ItemGroup(id: "tree", title: "Files and folders", items: found)], limits: items ? ["Backups could not be read, so its size is not fully counted. Full Disk Access may let Memory Guard read it."] : limits,
+                                    data: LensData(tree: tree, disk: .init(total: 994_600_000_000, free: 312_400_000_000)))
             }
         }
     }

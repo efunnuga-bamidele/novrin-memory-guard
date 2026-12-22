@@ -61,20 +61,22 @@ struct FilledButtonStyle: ButtonStyle {
 /// A tick box that fills with a spring. On glass it is white; on a light page it takes the section's colour.
 struct TickStyle: ToggleStyle {
     var onLight = false
-    func makeBody(configuration: Configuration) -> some View { Tick(configuration: configuration, onLight: onLight) }
+    /// Off, but something inside is ticked: a dash.
+    var isMixed = false
+    func makeBody(configuration: Configuration) -> some View { Tick(configuration: configuration, onLight: onLight, isMixed: isMixed) }
     private struct Tick: View {
-        let configuration: Configuration, onLight: Bool
+        let configuration: Configuration, onLight: Bool, isMixed: Bool
         @Environment(\.theme) private var theme
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.accessibilityReduceMotion) private var reduced
         var body: some View {
             Button { configuration.isOn.toggle() } label: {
                 HStack(spacing: Space.s) {
-                    let on = configuration.isOn, shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    let on = configuration.isOn || isMixed, shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
                     ZStack {
                         shape.strokeBorder(onLight ? theme.glow.color.opacity(0.75) : .white.opacity(0.75), lineWidth: 1.5)
                         shape.fill(onLight ? theme.glow.color : .white).scaleEffect(on || reduced ? 1 : 0.3).opacity(on ? 1 : 0)
-                        Image(systemName: "checkmark").font(.system(size: 10.5, weight: .heavy)).foregroundStyle(onLight ? .white : theme.base.color)
+                        Image(systemName: isMixed && !configuration.isOn ? "minus" : "checkmark").font(.system(size: 10.5, weight: .heavy)).foregroundStyle(onLight ? .white : theme.base.color)
                             .scaleEffect(on || reduced ? 1 : 0.2).opacity(on ? 1 : 0)
                     }
                     .frame(width: 19, height: 19).animation(Motion.press(reduced), value: on)
@@ -83,7 +85,7 @@ struct TickStyle: ToggleStyle {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain).opacity(isEnabled ? 1 : 0.35)
-            .accessibilityAddTraits(.isToggle).accessibilityValue(configuration.isOn ? "On" : "Off")
+            .accessibilityAddTraits(.isToggle).accessibilityValue(configuration.isOn ? "On" : isMixed ? "Partly" : "Off")
         }
     }
 }

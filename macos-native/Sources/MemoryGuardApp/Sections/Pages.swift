@@ -1,6 +1,6 @@
 import CareCore
 import CareScanners
-import Foundation
+import SwiftUI
 
 @MainActor let allPages: [any SectionPage] = [SmartPage(), CleanupPage(), ProtectionPage(), PerformancePage(), AppsPage(), ClutterPage(), LensPage(), MemoryPlace()]
 
@@ -177,6 +177,9 @@ struct LensPage: SectionPage {
     let id = SectionID.lens, title = "Space Lens", verb = "Measuring your folders…", canClean = false
     let tagline = "See which folders fill your disk, and walk into any of them."
     let features = ["Your home folder drawn to size", "Hidden files counted too", "Remove what you no longer need"]
-    func summary(_ result: CareResult) -> Summary { Summary("\(ByteText.short((result.data as? LensData)?.tree.bytes ?? 0)) in your home folder") }
-    func tiles(_ result: CareResult) -> [Tile] { [Tile(title: "Files and folders", sub: Rules.plural(result.items().count, "item"), buttons: review("tree"))] }
+    private let place = LensPlace()
+    func summary(_ result: CareResult) -> Summary { Lens.summary(result.data as? LensData) }
+    func resultsView(_ result: CareResult, _ model: CareModel) -> AnyView? {
+        (result.data as? LensData).map { AnyView(LensView(tree: $0.tree, result: result, place: place, model: model)) }
+    }
 }
