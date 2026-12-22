@@ -18,7 +18,7 @@ let package = Package(
         .target(name: "MemoryCore"),
         // The window's model and section descriptions. It becomes an executableTarget once the app host is added.
         .target(name: "MemoryGuardApp", dependencies: ["CareCore", "CareScanners", "MemoryCore"]),
-        .testTarget(name: "MemoryGuardAppTests", dependencies: ["MemoryGuardApp", "CareCore"]),
+        .testTarget(name: "MemoryGuardAppTests", dependencies: ["MemoryGuardApp", "CareCore", "CareScanners", "MemoryCore"]),
         // The whole app is the library above; these two only start it.
         .executableTarget(name: "NovrinMemoryGuard", dependencies: ["MemoryGuardApp"]),
         // Shows the design with made-up results, for looking at it and taking pictures. Never shipped.
