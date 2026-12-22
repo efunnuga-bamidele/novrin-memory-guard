@@ -23,6 +23,8 @@ const LIBRARY_PACKAGE = /\.(photoslibrary|musiclibrary|tvlibrary|aplibrary|migra
 const OWN = /novrin.?memory.?guard|org\.novrin\.memoryguard/i;
 const NEVER_APP_DATA = /^(com\.apple\.|group\.com\.apple\.|\.GlobalPreferences|AddressBook$|MobileSync$|CloudDocs$|Knowledge$|CallHistory|com\.apple|Apple$|Keychains$)/i;
 
+/** Folders at the top of the home folder that a cloud service keeps in step: removing there removes everywhere. */
+const CLOUD = /^(Dropbox|OneDrive|Google Drive|GoogleDrive|Box|Box Sync|iCloud Drive|pCloud Drive|MEGA|Nextcloud|ownCloud|Creative Cloud Files)( |-|\(|$)/i;
 const NO = 'Memory Guard never removes this.';
 const below = (rel, root) => (rel.startsWith(`${root}/`) ? rel.slice(root.length + 1) : null);
 
@@ -59,6 +61,7 @@ function trashable(rel) {
   }
   if (parts.some((p) => p.startsWith('.'))) return false;
   if (parts.some((p) => LIBRARY_PACKAGE.test(p))) return false;
+  if (CLOUD.test(parts[0])) return false;
   if (parts[0] === 'Applications') return parts.length <= 3 && /\.app$/i.test(rel) && !parts.slice(0, -1).some((p) => /\.app$/i.test(p));
   return !(parts.length === 1 && HOME_FOLDERS.includes(parts[0]));
 }

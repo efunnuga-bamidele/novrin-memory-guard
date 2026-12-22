@@ -91,7 +91,10 @@ function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb =
   async function remove(ids) {
     if (busy) return { ok: false, error: 'Something is already being removed.' };
     if (!Array.isArray(ids)) return { ok: false, error: 'Nothing is selected.' };
-    const chosen = [...new Set(ids)].map((id) => items.get(id)).filter((it) => it && it.path && it.blocked == null);
+    // One file can be listed in several groups: each path goes, and is counted, once. Outer folders go first.
+    const byPath = new Map();
+    for (const id of new Set(ids)) { const it = items.get(id); if (it && it.path && it.blocked == null && (!byPath.has(it.path) || it.set)) byPath.set(it.path, it); }
+    const chosen = [...byPath.values()].filter((it) => ![...byPath.keys()].some((p) => it.path.startsWith(`${p}/`)));
     if (!chosen.length) return { ok: false, error: 'Nothing is selected.' };
     busy = true;
     try {
@@ -103,8 +106,7 @@ function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb =
         forGood.some((i) => i.kind === 'cookies') && 'Deleting cookies signs you out of websites.'].filter(Boolean).join('\n');
       if (!(await confirm({ message: `Remove ${count(chosen)}?`, detail, button: 'Remove' }))) return { ok: false, error: null };
       const removed = [], failed = [];
-      const chosenIds = new Set(chosen.map((i) => i.id));
-      let bytes = 0, n = 0;
+      let bytes = 0, n = 0, gone = 0;
       for (const it of chosen) {
         send('care:progress', { section: it.section, text: it.name, fraction: n++ / chosen.length });
         let why = recheck(it, home);
@@ -112,10 +114,7 @@ function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb =
           const open = await openApps();
           if (!open || open.has(it.quit.toLowerCase())) why = open ? `Quit ${it.quit} first.` : `Memory Guard could not check whether ${it.quit} is open.`;
         }
-        if (!why && it.set) {
-          const kept = [...items.values()].some((o) => o.set === it.set && o.section === it.section && !chosenIds.has(o.id) && o.path && survives(o));
-          if (!kept) why = 'It is the last copy, so it was kept.';
-        }
+        if (!why) why = lastCopy(it, chosen);
         if (!why) {
           try {
             if (it.mode === 'delete') await fs.promises.rm(it.path, { recursive: true, force: false, maxRetries: 1 });
@@ -123,11 +122,28 @@ function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb =
           } catch (e) { why = /EPERM|EACCES|permission|not allowed/i.test(`${e.code} ${e.message}`) ? 'macOS did not allow it.' : 'It could not be removed.'; }
         }
         if (why && why !== GONE) failed.push({ id: it.id, name: it.name, why });
-        else { removed.push(it.id); if (!why) bytes += it.bytes; items.delete(it.id); }
+        else {
+          if (!why) { bytes += it.bytes; gone++; }
+          for (const [id, o] of items) if (o.path && covers(it, o)) { removed.push(id); items.delete(id); } // also where it is listed again
+        }
       }
-      if (removed.length) log(`Removed ${removed.length} ${removed.length === 1 ? 'item' : 'items'}.`, bytes);
+      if (gone) log(`Removed ${gone} ${gone === 1 ? 'item' : 'items'}.`, bytes);
       return { ok: true, removed, bytes, failed };
     } finally { busy = false; }
+  }
+  const covers = (outer, o) => o.path === outer.path || o.path.startsWith(`${outer.path}/`);
+  /** Why removing `it` would take the last copy of something, or null. A duplicate counts wherever its path was
+   * ticked (another group, or a folder around it); a set of similar photos only through its own list. */
+  function lastCopy(it, chosen) {
+    const sets = new Set(it.set ? [it.set] : []);
+    const same = [...items.values()].filter((o) => o.set && o.path && o.section === it.section);
+    for (const o of same) if (!/^p\d+$/.test(o.set) && covers(it, o)) sets.add(o.set);
+    for (const set of sets) {
+      if (!same.some((o) => o.set === set && !chosen.some((c) => covers(c, o)) && survives(o))) {
+        return it.set ? 'It is the last copy, so it was kept.' : 'It holds the last copy of a duplicate file, so it was kept.';
+      }
+    }
+    return null;
   }
   const survives = (o) => {
     try { const s = identity(fs.lstatSync(o.path)); const w = o.identity; return !!w && w.ino === s.ino && w.dev === s.dev && w.size === s.size && w.mtime === s.mtime; } catch { return false; }

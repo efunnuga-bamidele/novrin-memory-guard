@@ -31,7 +31,7 @@ test('policy: the Trash never takes system folders, keychains, mail, cloud folde
     'Library/Containers/com.foo', 'Applications/Foo.app', 'Library/Containers/com.apple.mail/Data/Library/Mail Downloads/a']) ok(`${H}/${p}`, 'trash');
   for (const p of ['Downloads', 'Documents', 'Library', 'Library/Keychains', 'Library/Keychains/login.keychain-db', 'Library/Mail/V10', 'Library/Messages/chat.db',
     'Library/Mobile Documents/a', 'Library/CloudStorage/Dropbox/a', 'Pictures/Photos Library.photoslibrary', 'Pictures/Photos Library.photoslibrary/originals/1.heic',
-    '.ssh/id_ed25519', 'code/.git', 'Library/Application Support', 'Library/Application Support/AddressBook', 'Library/Application Support/MobileSync',
+    '.ssh/id_ed25519', 'code/.git', 'Dropbox/a', 'OneDrive - Work/a', 'Google Drive/a', 'Library/Application Support', 'Library/Application Support/AddressBook', 'Library/Application Support/MobileSync',
     'Library/Preferences/com.apple.finder.plist', 'Library/Containers/com.apple.mail', 'Library/Application Support/Foo/deep']) no(`${H}/${p}`, 'trash');
   ok('/Applications/Foo.app', 'trash'); ok('/Applications/Utilities2/Foo.app', 'trash');
   for (const p of ['/Applications', '/System/Applications/Mail.app', '/Applications/Foo.app/Contents/Bar.app', '/Users/y/Downloads/a', '/Library/Caches/a',
@@ -107,6 +107,22 @@ test('service: one copy of a duplicate set always survives, even if the unticked
   fs.rmSync(path.join(home, 'Downloads/3'));
   out = await two.svc.remove(ids.slice(0, 2));
   assert.equal(two.trashed.length, 0, 'the kept copy is gone, so neither other copy may go');
+});
+
+test('service: the last copy survives when copies are ticked in different groups or inside a ticked folder', async (t) => {
+  const mk = (put, h) => { const a = put('Downloads/a', 'same'), b = put('Downloads/old/b', 'same');
+    const row = (p, o) => ({ path: p, name: path.basename(p), bytes: 4, mode: 'trash', ...o });
+    return [{ id: 'duplicates', title: 'D', items: [row(a, { set: 's' }), row(b, { set: 's' })] },
+      { id: 'large', title: 'L', items: [row(a), row(b)] }, { id: 'downloads', title: 'O', items: [row(path.join(h, 'Downloads/old'))] }]; };
+  for (const pick of [[[0, 0], [1, 1]], [[1, 0], [1, 1]], [[0, 0], [2, 0]], [[1, 0], [2, 0]]]) {
+    const r = rig(t, mk); const g = (await r.svc.scan('clutter')).groups;
+    const out = await r.svc.remove(pick.map(([x, y]) => g[x].items[y].id));
+    assert.deepEqual(r.trashed, [], JSON.stringify(pick)); assert.equal(out.failed.length, 2);
+  }
+  const r = rig(t, mk); const g = (await r.svc.scan('clutter')).groups;
+  const out = await r.svc.remove([g[0].items[0].id, g[1].items[0].id]);
+  assert.equal(r.trashed.length, 1); assert.equal(out.bytes, 4); assert.equal(out.removed.length, 2);
+  assert.match(r.asked[0].message, /1 item /);
 });
 
 test('service: files of an app that was opened after the scan are kept, also when nobody can tell', async (t) => {

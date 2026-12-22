@@ -19,7 +19,9 @@ const ctx = {
   run: (cmd, args, timeout = 20000) => new Promise((res) => {
     execFile(cmd, args, { timeout, maxBuffer: 32 << 20 }, (e, out) => res(e ? null : out));
   }),
-  thumb: (p) => new Promise((res) => { const id = ++nextId; waiting.set(id, (v) => res(v ? Buffer.from(v) : null)); parentPort.postMessage({ thumb: p, id }); }),
+  thumb: (p) => new Promise((res) => { const id = ++nextId;
+    const late = setTimeout(() => { waiting.delete(id); res(null); }, 10000); // a preview that never comes must not hold up the scan
+    waiting.set(id, (v) => { clearTimeout(late); res(v ? Buffer.from(v) : null); }); parentPort.postMessage({ thumb: p, id }); }),
 };
 
 (async () => {
