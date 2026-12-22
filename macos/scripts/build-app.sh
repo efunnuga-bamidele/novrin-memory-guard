@@ -1,14 +1,15 @@
 #!/bin/bash
-# Makes "Novrin Memory Guard.app" in .build/app/. Usage: build-app.sh [--debug] [--id BUNDLE_ID] [--sign IDENTITY]
+# Makes "Novrin Memory Guard.app" in .build/app/. Usage: build-app.sh [--debug] [--id BUNDLE_ID] [--sign IDENTITY] [--dmg]
 # Signed with the same identity ("Novrin Local Signing"), an update keeps the permissions macOS gave the app before; unsigned, it loses them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-config=release id=org.novrin.memoryguard.mac sign="${NOVRIN_SIGN:--}"
+config=release id=org.novrin.memoryguard.mac sign="${NOVRIN_SIGN:--}" dmg=no
 while [ $# -gt 0 ]; do
   case "$1" in
     --debug) config=debug; shift ;;
     --id) id="${2:?--id needs a bundle id}"; shift 2 ;;
     --sign) sign="${2:?--sign needs an identity}"; shift 2 ;;
+    --dmg) dmg=yes; shift ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -66,4 +67,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint -s "$app/Contents/Info.plist"
 codesign --force --sign "$sign" "$app"
+codesign --verify --strict "$app"
+if [ "$dmg" = yes ]; then
+  rm -rf "$work/dmg"; mkdir "$work/dmg"
+  ditto "$app" "$work/dmg/$name.app"
+  ln -s /Applications "$work/dmg/Applications"
+  hdiutil create -quiet -ov -volname "$name" -srcfolder "$work/dmg" -format UDZO "$work/novrin-memory-guard-$version-universal.dmg"
+  echo "$PWD/$work/novrin-memory-guard-$version-universal.dmg"
+fi
 echo "$PWD/$app"

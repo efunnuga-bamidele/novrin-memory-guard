@@ -73,32 +73,14 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: macos/package-lock.json
       - name: The tag matches VERSION
         run: |
           want="v$(cat VERSION)"
           [[ "${GITHUB_REF_NAME}" == "${want}" ]] \
             || { echo "::error::tag ${GITHUB_REF_NAME} does not match VERSION (${want})"; exit 1; }
-      - name: Install, test, build the .dmg files
-        run: cd macos && npm ci && npm test && npm run dist:mac
-      - name: The built apps have a valid signature
-        run: |
-          shopt -s nullglob
-          apps=(macos/dist/mac*/*.app)
-          [[ "${#apps[@]}" -gt 0 ]] || { echo "::error::no .app found under macos/dist/mac*/"; exit 1; }
-          for app in "${apps[@]}"; do
-            echo "== ${app}"
-            codesign --verify --deep --strict --verbose=2 "${app}"
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: novrin-memory-guard-macos
-          path: macos/dist/*.dmg
-          if-no-files-found: error
+      # Only a check: the .dmg people get is signed and added afterwards with macos/scripts/attach-to-release.sh.
+      - name: Test, and build the app
+        run: cd macos && scripts/test.sh && scripts/build-app.sh
 
   release:
     needs: [test, rpm, macos]
@@ -111,10 +93,6 @@ jobs:
         with:
           name: novrin-memory-guard-rpm
           path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: novrin-memory-guard-macos
-          path: dist
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -122,16 +100,12 @@ jobs:
         run: |
           version="$(cat VERSION)"
           rpm="novrin-memory-guard-${version}-1.noarch.rpm"
-          dmgs=("novrin-memory-guard-${version}-universal.dmg")
-          for f in "${dmgs[@]}"; do
-            [[ -f "dist/${f}" ]] || { echo "::error::dist/${f} is missing"; exit 1; }
-          done
           awk -v v="${version}" '$0 == "## " v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > dist/notes.md
           [[ -s dist/notes.md ]] || { echo "::error::CHANGELOG.md has no '## ${version}' section"; exit 1; }
           {
             printf '\nSHA-256:\n\n```\n'
-            (cd dist && sha256sum "${rpm}" "${dmgs[@]}")
+            (cd dist && sha256sum "${rpm}")
             printf '```\n'
           } >> dist/notes.md
-          gh release create "${TAG}" "dist/${rpm}" "${dmgs[@]/#/dist/}" \
+          gh release create "${TAG}" "dist/${rpm}" \
             --repo "${GITHUB_REPOSITORY}" --title "Novrin Memory Guard ${version}" --notes-file dist/notes.md

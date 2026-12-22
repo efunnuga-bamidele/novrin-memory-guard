@@ -1,4 +1,0 @@
-hw.memsize: 68719476736
-hw.pagesize: 16384
-vm.swapusage: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
-kern.memorystatus_vm_pressure_level: 1

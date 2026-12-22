@@ -11,7 +11,7 @@ Current version: 1.1.3 (see `CHANGELOG.md`). The command and the watchdog are de
 ## Mac
 
 Install it from Novrin Store, or download the `.dmg` from the release page
-(`-universal.dmg`, for Apple Silicon and Intel Macs).
+(`-universal.dmg`, for Apple Silicon and Intel Macs with macOS 14 or later).
 
 The first time you open it, macOS says it can't check the developer. Open System Settings, then
 Privacy & Security, and click Open Anyway (on older macOS, right-click the app and choose Open). You
@@ -41,5 +41,12 @@ It differs from the Linux version in three ways:
 To build it yourself:
 
 ```
-cd macos && npm ci && npm test && npm run dist:mac
+cd macos && scripts/test.sh && scripts/build-app.sh --dmg
+```
+
+A release: push the tag, wait until GitHub has made the release, then add the signed `.dmg` from the Mac that holds the
+signing identity:
+
+```
+NOVRIN_SIGN=IDENTITY macos/scripts/attach-to-release.sh
 ```
