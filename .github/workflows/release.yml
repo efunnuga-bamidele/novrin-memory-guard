@@ -70,7 +70,10 @@ jobs:
           if-no-files-found: error
 
   macos:
-    runs-on: macos-latest
+    # The Xcode the released app is built with; older Swift versions refuse some of the code.
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - name: The tag matches VERSION
