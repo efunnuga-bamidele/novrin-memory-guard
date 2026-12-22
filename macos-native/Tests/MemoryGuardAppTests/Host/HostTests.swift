@@ -121,7 +121,7 @@ private final class Home: Sendable {
         #expect(alert.buttons.map(\.title) == ["Quit", "Cancel"] && alert.buttons.map(\.keyEquivalent) == ["", "\r"])
     }
     @Test func scansPauseUnlessMotionIsReduced() {
-        #expect(AppHost.pace(smart: false, isCalm: false) == .seconds(1.4) && AppHost.pace(smart: true, isCalm: false) == .seconds(1.1))
+        #expect(AppHost.pace(smart: false, isCalm: false) == .milliseconds(1400) && AppHost.pace(smart: true, isCalm: false) == .milliseconds(1100))
         #expect(AppHost.pace(smart: true, isCalm: true) == .zero)
     }
 }
@@ -171,14 +171,17 @@ private struct OneApp: SystemReadings {
         let (denied, _) = model(home, id: nil, errno: EPERM)
         #expect(await denied.quit(id) == .failed("Example did not quit."))
     }
-    @Test func saysWhenTheSettingsCannotBeChanged() async throws {
+    @Test(.disabled(if: getuid() == 0)) func saysWhenTheSettingsCannotBeChanged() async throws {
         let home = try Home(), (model, calls) = model(home, id: "com.example.app")
-        _ = try home.put("settings.json", Data("not json".utf8))
+        let text = #"{"muted":["a"]}"#, file = home.path + "/settings.json"
+        _ = try home.put("settings.json", Data(text.utf8))
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
         await model.tick()
         await model.change(.warnLow(false))
         await model.mute("com.example.app")
         model.setOpensAtLogin(true)
         #expect(calls.said.count == 3 && calls.said.last == "no" && !calls.said.contains(""))
-        #expect(try String(contentsOfFile: home.path + "/settings.json", encoding: .utf8) == "not json")
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+        #expect(try String(contentsOfFile: file, encoding: .utf8) == text, "it was not written over")
     }
 }
