@@ -90,7 +90,7 @@ private final class Home: Sendable {
     @Test func removesTheCacheOfAnAppThatIsNotOpen() async throws {
         let home = try Home(), name = "com.example.novrin-made-up"
         _ = try home.put("Library/Caches/\(name)/a", Data(count: 3_000_000))
-        let service = live(home).service(confirm: { _ in true }, progress: { _ in }, log: { _, _ in })
+        let service = live(home).service(confirm: { _ in true }, progress: { _ in }, log: { _, _ in }, onAgentState: { _, _ in })
         guard case .found(let listing) = await service.scan(.cleanup) else { Issue.record("no listing"); return }
         let item = try #require(listing.groups.flatMap(\.items).first { $0.path?.hasSuffix(name) == true })
         guard case .finished(let report) = await service.remove([item.id]) else { Issue.record("not finished"); return }

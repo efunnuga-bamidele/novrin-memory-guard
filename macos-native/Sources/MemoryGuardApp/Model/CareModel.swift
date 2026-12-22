@@ -82,6 +82,7 @@ struct Finish: Sendable {
     private(set) var current = SectionID.smart
     private(set) var manager: ReviewManager?
     private(set) var toast: String?
+    let performance = PerformanceState()
     @ObservationIgnored let pages: [SectionID: any SectionPage]
     @ObservationIgnored private let service: CareService
     @ObservationIgnored private let states = Dictionary(uniqueKeysWithValues: SectionID.allCases.map { ($0, SectionState()) })
@@ -261,6 +262,19 @@ struct Finish: Sendable {
         case .declined: break
         }
         return outcome
+    }
+    /// How a background item stands now; nil when that is not known.
+    func show(_ stand: AgentState?, of label: String) {
+        let s = state(.performance)
+        guard var result = s.result else { return }
+        for n in result.groups.indices {
+            result.groups[n].items = result.groups[n].items.map { item in
+                guard var meta = item.meta as? BackgroundItem, meta.label == label, !meta.isSystem else { return item }
+                meta.isDisabled = stand?.isDisabled; meta.isLoaded = stand?.isLoaded
+                return item.with(meta: meta)
+            }
+        }
+        s.result = result
     }
     func say(_ text: String) {
         toast = text

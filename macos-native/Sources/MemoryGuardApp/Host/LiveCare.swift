@@ -8,7 +8,7 @@ struct LiveCare: Sendable {
     private var refusal: String { Launch.refusal ?? "" }
 
     func service(confirm: @escaping @Sendable (ConfirmPrompt) async -> Bool, progress: @escaping @Sendable (CareProgress) -> Void,
-                 log: @escaping @Sendable (String, Int) -> Void) -> CareService {
+                 log: @escaping @Sendable (String, Int) -> Void, onAgentState: @escaping @Sendable (String, AgentState) async -> Void) -> CareService {
         let run = runner, trash = trashCan, home = launch.home
         let openURL: @Sendable (URL) async throws -> Void = { if !(await open($0)) { throw CareError("macOS did not open it.") } }
         return CareService(
@@ -19,7 +19,7 @@ struct LiveCare: Sendable {
             scanners: [.cleanup: CleanupScanner(), .protection: ProtectionScanner(), .performance: PerformanceScanner(),
                        .apps: AppsScanner(), .clutter: ClutterScanner(), .lens: LensScanner()],
             actions: [.cleanup: CleanupScanner.actions, .protection: ProtectionScanner.actions(run: run, openURL: openURL),
-                      .performance: PerformanceScanner.actions(run: run, admin: admin, openURL: openURL),
+                      .performance: PerformanceScanner.actions(run: run, admin: admin, openURL: openURL, onAgentState: onAgentState),
                       .apps: AppsScanner.actions(run: run, open: { await open($0) })])
     }
     @MainActor private func open(_ url: URL) -> Bool { NSWorkspace.shared.open(url) }

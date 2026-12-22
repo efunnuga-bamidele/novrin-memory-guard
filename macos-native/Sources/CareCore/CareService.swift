@@ -14,7 +14,9 @@ public struct ItemID: Hashable, Sendable, CustomStringConvertible {
 public struct CareItem: Identifiable, Sendable {
     public let id: ItemID
     public let section: CareSection
-    public let finding: FoundItem
+    public private(set) var finding: FoundItem
+    /// The same item with newer extra data. What may be removed stays with the service, whatever is changed here.
+    public func with(meta: any Sendable) -> CareItem { var item = self; item.finding.meta = meta; return item }
     public subscript<Value>(dynamicMember key: KeyPath<FoundItem, Value>) -> Value { finding[keyPath: key] }
 }
 

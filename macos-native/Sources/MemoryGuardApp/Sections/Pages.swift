@@ -1,6 +1,6 @@
 import CareCore
 import CareScanners
-import Foundation
+import SwiftUI
 
 @MainActor let allPages: [any SectionPage] = [SmartPage(), CleanupPage(), ProtectionPage(), PerformancePage(), AppsPage(), ClutterPage(), LensPage(), MemoryPlace()]
 
@@ -89,17 +89,17 @@ struct PerformancePage: SectionPage {
         result.items(["agents"]).compactMap { $0.meta as? BackgroundItem }.filter { $0.isDisabled != true && !$0.isMissing }.count
     }
     private func count(_ n: Int) -> String { n > 0 ? Rules.plural(n, "background item") : "No background items" }
+    /// None are known to start, but not all could be read.
+    private func isUnclear(_ result: CareResult) -> Bool { starting(result) == 0 && !result.limits.isEmpty }
     func summary(_ result: CareResult) -> Summary {
         let n = starting(result), days = (result.data as? PerformanceData)?.uptimeDays
-        return Summary("\(count(n)) \(n == 1 ? "starts" : "start") with your Mac",
+        return Summary(isUnclear(result) ? "Not all background items could be read" : "\(count(n)) \(n == 1 ? "starts" : "start") with your Mac",
                        days.map { $0 > 0 ? "Your Mac has been on for \(Rules.plural($0, "day")) without a restart." : "Your Mac was restarted within the last day." } ?? "")
     }
-    func tiles(_ result: CareResult) -> [Tile] {
-        [Tile(title: "Background items", sub: "Small programs that apps start for you.", buttons: review("agents")),
-         Tile(title: "Login items", sub: "Apps that open when you log in. macOS keeps this list in System Settings.",
-              buttons: [.init(title: "Open Settings", action: .act("openLoginItems"))])]
+    func smart(_ result: CareResult, ticked: Set<ItemID>) -> SmartAnswer? {
+        isUnclear(result) ? SmartAnswer(value: "Not fully checked", sub: "some background items could not be read") : SmartAnswer(value: count(starting(result)), sub: "start with your Mac")
     }
-    func smart(_ result: CareResult, ticked: Set<ItemID>) -> SmartAnswer? { SmartAnswer(value: count(starting(result)), sub: "start with your Mac") }
+    func resultsView(_ result: CareResult, _ model: CareModel) -> AnyView? { AnyView(PerformanceView(result: result, model: model)) }
 }
 
 struct AppsPage: SectionPage {
