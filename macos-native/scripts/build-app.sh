@@ -1,8 +1,9 @@
 #!/bin/bash
 # Makes "Novrin Memory Guard.app" in .build/app/. Usage: build-app.sh [--debug] [--id BUNDLE_ID] [--sign IDENTITY]
+# Signed with the same identity ("Novrin Local Signing"), an update keeps the permissions macOS gave the app before; unsigned, it loses them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-config=release id=org.novrin.memoryguard.mac sign=-
+config=release id=org.novrin.memoryguard.mac sign="${NOVRIN_SIGN:--}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --debug) config=debug; shift ;;

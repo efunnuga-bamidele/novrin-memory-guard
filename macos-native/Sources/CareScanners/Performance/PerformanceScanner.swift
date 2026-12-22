@@ -20,7 +20,7 @@ public struct BackgroundItem: Sendable, Equatable {
     /// Its program is certainly gone.
     public let isMissing: Bool
     public let isSystem: Bool
-    /// Why the person's own item cannot be switched here.
+    /// Why the person's own item cannot be switched here, or what is not known about a system item.
     public let locked: String?
 }
 
@@ -40,7 +40,7 @@ public struct PerformanceScanner: SectionScanner {
         var items: [(meta: BackgroundItem, name: String)] = [], unread = (own: 0, system: 0)
         for (folder, isSystem, isDaemon) in [(LaunchAgent.folder(home: context.home), false, false), (systemAgents, true, false), (systemDaemons, true, true)] {
             context.progress(folder)
-            let agents = try await LaunchAgent.read(folder, context.run) { if isSystem { unread.system += 1 } else { unread.own += 1 } }
+            let agents = try await LaunchAgent.read(folder, context.run, namesShut: isSystem) { if isSystem { unread.system += 1 } else { unread.own += 1 } }
             for agent in agents where !SystemScan.isApple(agent.label) {
                 // Daemons belong to the system, which launchd's list for this person does not cover.
                 let meta = Self.describe(agent, isSystem: isSystem, state: isDaemon ? LaunchState() : state)
@@ -64,7 +64,7 @@ public struct PerformanceScanner: SectionScanner {
     private static func describe(_ agent: LaunchAgent, isSystem: Bool, state: LaunchState) -> BackgroundItem {
         var disabled: Bool?, loaded: Bool?
         if let off = state.disabled, let on = state.loaded { disabled = off[agent.label] ?? agent.isOff; loaded = on.contains(agent.label) }
-        let locked: String? = if isSystem { nil }
+        let locked: String? = if isSystem { agent.isShut ? "Only its name can be read" : nil }
             else if agent.isLink { "Linked from elsewhere" }
             else if isNovrin(agent.label) { "Part of Novrin" }
             else if !isPlainLabel(agent.label) { "Cannot be changed here" }

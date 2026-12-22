@@ -41,7 +41,7 @@ extension CareModel {
 enum BackgroundRow {
     /// Why there is no switch; nil when there is one.
     static func fixed(_ item: BackgroundItem) -> String? {
-        item.isSystem ? "System item" : item.locked ?? (item.isDisabled == nil ? "Not known" : nil)
+        item.locked ?? (item.isSystem ? "System item" : nil) ?? (item.isDisabled == nil ? "Not known" : nil)
     }
     static func state(_ item: BackgroundItem, isWaiting: Bool) -> String {
         if isWaiting { return "Asking macOS…" }

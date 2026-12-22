@@ -72,6 +72,15 @@ final class PerformanceRig: Sendable {
 private func error(_ outcome: ActionOutcome) -> String { if case .failed(let text) = outcome { text } else { "" } }
 
 @Suite struct PerformanceScannerTests {
+    @Test(.disabled(if: getuid() == 0)) func aSystemItemWhoseFileIsLockedIsNamedAndIsNoFailure() async throws {
+        let rig = try PerformanceRig([("daemons/com.acme.vpn.plist", "secret"), ("home/Library/LaunchAgents/own.plist", "secret")])
+        let files = ["daemons/com.acme.vpn.plist", "home/Library/LaunchAgents/own.plist"]
+        files.forEach { rig.root.setMode($0, 0) }
+        defer { files.forEach { rig.root.setMode($0, 0o600) } }
+        let found = try await rig.scan(), metas = found.groups[0].items.map { $0.meta as! BackgroundItem }
+        #expect(metas.map(\.label) == ["com.acme.vpn"] && metas[0].isSystem && !metas[0].isMissing && metas[0].locked == "Only its name can be read")
+        #expect(found.limits == ["1 of your background items could not be read."], "the person's own is still said to be unread")
+    }
     @Test func listsTheItemsWithTheirStateAndNothingIsRemovable() async throws {
         let found = try await PerformanceRig(list).scan(), items = found.groups[0].items, metas = items.map { $0.meta as! BackgroundItem }
         let by = Dictionary(uniqueKeysWithValues: zip(metas.map(\.label), zip(items, metas)))
