@@ -35,3 +35,11 @@ test('window: the sheet Done button style does not reach the round button or hal
   assert.ok(css.includes('.sheet .done{'));
   assert.ok(css.includes('.round.done .face-btn{'));
 });
+
+test('window: it can be found again: a Dock icon while it is open, and opening the app shows it', () => {
+  const main = read('main.js');
+  assert.match(main, /app\.dock\.show\(\)[^\n]*\n\s*win = new BrowserWindow/);
+  assert.match(main, /win\.on\('closed', \(\) => \{ win = null; if \(app\.dock\) app\.dock\.hide\(\)/);
+  assert.match(main, /app\.on\('activate', \(\) => \{ if \(app\.isReady\(\)\) show\(\); \}\)/);
+  assert.match(main, /if \(!app\.getLoginItemSettings\(\)\.wasOpenedAtLogin\) show\(\)/);
+});

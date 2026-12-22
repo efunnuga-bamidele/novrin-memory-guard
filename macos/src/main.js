@@ -90,11 +90,13 @@ function show(section) {
   const go = typeof section === 'string' ? section : null;
   if (win && !win.isDestroyed()) { win.show(); win.focus(); if (go) win.webContents.send('care:open', go); return; }
   pending = go;
+  if (app.dock) app.dock.show(); // while the window is open it can be found in the Dock and with Command-Tab
   win = new BrowserWindow({ width: 1200, height: 740, minWidth: 940, minHeight: 620, title: 'Memory Guard', backgroundColor: '#10063a',
     titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 16 },
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.on('closed', () => { win = null; if (app.dock) app.dock.hide(); });
   win.loadFile(path.join(__dirname, 'index.html'));
   win.webContents.on('did-finish-load', () => {
     if (last) win.webContents.send('status', view(last));
@@ -147,6 +149,7 @@ care.register({ ipcMain, shell, dialog, nativeImage, app, window: () => (win && 
 app.on('window-all-closed', () => {}); // stays in the menu bar
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => show());
+app.on('activate', () => { if (app.isReady()) show(); }); // opened again from Applications, or its Dock icon clicked
 app.whenReady().then(() => {
   if (app.dock) app.dock.hide();
   tray = new Tray(icon(false));
@@ -156,6 +159,7 @@ app.whenReady().then(() => {
   // The window needs an Edit menu for copy and paste to work in its search field.
   Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]));
   core.action(DIR, 'start', 'Memory Guard started.');
+  if (!app.getLoginItemSettings().wasOpenedAtLogin) show(); // someone opened it; at login it only watches
   tick();
   setInterval(tick, 60e3);
 });
