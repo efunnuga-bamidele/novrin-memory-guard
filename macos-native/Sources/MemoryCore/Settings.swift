@@ -35,12 +35,32 @@ public enum SettingsChange: Sendable, Equatable {
 struct SettingsFile {
     let folder: String
     private var url: URL { URL(fileURLWithPath: folder + "/settings.json") }
-    private func raw() -> JSON { (try? JSONDecoder().decode(JSON.self, from: Data(contentsOf: url))) ?? .object([]) }
+    private struct Malformed: Error {}
 
-    func load() -> GuardSettings { GuardSettings(raw()) }
+    /// Only a missing file is empty. One that cannot be read throws, so that nothing is written over it.
+    private func raw() throws -> JSON {
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch CocoaError.fileReadNoSuchFile { return .object([]) }
+        guard let json = try? JSONDecoder().decode(JSON.self, from: data), case .object = json else { throw Malformed() }
+        return json
+    }
+
+    /// The settings now; the usual ones while the file cannot be read.
+    func load() -> GuardSettings { GuardSettings((try? raw()) ?? .object([])) }
+
+    /// Keeps a damaged file under a name of its own, never over an earlier one.
+    private func setAside() throws {
+        let day = Date.now.formatted(.iso8601.year().month().day())
+        for n in 1... {
+            let name = "settings damaged \(day)\(n == 1 ? "" : " \(n)").json"
+            do { return try FileManager.default.moveItem(at: url, to: url.deletingLastPathComponent().appending(path: name)) }
+            catch CocoaError.fileWriteFileExists { continue }
+        }
+    }
 
     @discardableResult func change(_ edit: (inout GuardSettings) -> Void) throws -> GuardSettings {
-        let old = raw()
+        let old: JSON
+        do { old = try raw() } catch is Malformed { try setAside(); old = .object([]) }
         var settings = GuardSettings(old)
         edit(&settings)
         var fields: [JSON.Field] = [.init("warnLow", .bool(settings.warnLow)), .init("muted", .array(settings.muted.map(JSON.string))),

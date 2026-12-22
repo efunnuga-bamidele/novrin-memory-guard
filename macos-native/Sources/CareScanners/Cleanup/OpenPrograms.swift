@@ -27,6 +27,15 @@ public struct OpenPrograms: Sendable {
     }
 }
 
+extension OpenPrograms {
+    /// What `CareDependencies.openOwners` needs: a look at what is open now, that knows cache folders by name.
+    public static func owners(_ run: ToolRunner) async -> (@Sendable (_ cacheFolder: String) -> Bool)? {
+        guard let running = await read(run) else { return nil }
+        let apps = await AppNames(running: running, folders: [], run: run)
+        return { apps.isOpen($0) }
+    }
+}
+
 /// Names cache folders after their apps, and tells whether that app is open.
 struct AppNames: Sendable {
     private let running: OpenPrograms?

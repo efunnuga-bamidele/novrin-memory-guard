@@ -10,15 +10,18 @@ public struct AppsFetcher: Sendable {
         /// The `Content-Length` header.
         public let length: Int?
         public let body: AsyncThrowingStream<Data, any Error>
+        /// The address that answered, once the body has ended; nil when it came through a proxy or is not known.
+        public let address: @Sendable () -> String?
         /// Ends the transfer, also when the body was not read to its end.
         public let stop: @Sendable () -> Void
 
         public init(status: Int, location: String? = nil, length: Int? = nil, body: AsyncThrowingStream<Data, any Error>,
-                    stop: @escaping @Sendable () -> Void = {}) {
+                    address: @escaping @Sendable () -> String? = { nil }, stop: @escaping @Sendable () -> Void = {}) {
             self.status = status
             self.location = location
             self.length = length
             self.body = body
+            self.address = address
             self.stop = stop
         }
     }
@@ -55,6 +58,7 @@ public struct AppsFetcher: Sendable {
     private final class Exchange: NSObject, URLSessionDataDelegate, Sendable {
         let answer = OSAllocatedUnfairLock<CheckedContinuation<Answer, any Error>?>(initialState: nil)
         private let body = AsyncThrowingStream.makeStream(of: Data.self)
+        private let address = OSAllocatedUnfairLock<String?>(initialState: nil)
 
         private func take() -> CheckedContinuation<Answer, any Error>? { answer.withLock { defer { $0 = nil }; return $0 } }
 
@@ -66,11 +70,17 @@ public struct AppsFetcher: Sendable {
             guard let response = response as? HTTPURLResponse else { return completionHandler(.cancel) }
             take()?.resume(returning: Answer(status: response.statusCode, location: response.value(forHTTPHeaderField: "Location"),
                                              length: response.value(forHTTPHeaderField: "Content-Length").flatMap { Int($0) },
-                                             body: body.stream, stop: { dataTask.cancel() }))
+                                             body: body.stream, address: { [address] in address.withLock { $0 } }, stop: { dataTask.cancel() }))
             completionHandler(.allow)
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { body.continuation.yield(data) }
+
+        /// Comes before `didCompleteWithError`, so the address is known when the body ends.
+        func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+            guard let last = metrics.transactionMetrics.last, !last.isProxyConnection else { return }
+            address.withLock { $0 = last.remoteAddress }
+        }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
             take()?.resume(throwing: error ?? URLError(.badServerResponse))
@@ -153,18 +163,21 @@ struct AppsWeb: Sendable {
             request.httpShouldHandleCookies = false
             let answer = try await fetch(request)
             defer { answer.stop() }
-            if (300..<400).contains(answer.status) {
-                guard let next = Self.safeURL(answer.location, from: url) else { return nil }
-                url = next
-                continue
-            }
-            guard answer.status == 200, answer.length ?? 0 <= Self.cap else { return nil }
+            let isRedirect = (300..<400).contains(answer.status)
+            guard isRedirect || answer.status == 200, answer.length ?? 0 <= Self.cap else { return nil }
             var data = Data()
             for try await chunk in answer.body {
                 data.append(chunk)
                 if data.count > Self.cap { return nil }
             }
             try Task.checkCancellation() // a stream ends quietly when its task is cancelled
+            // The name may have led elsewhere this time than when it was looked up above.
+            if let address = answer.address(), Self.isPrivate(address) { return nil }
+            if isRedirect {
+                guard let next = Self.safeURL(answer.location, from: url) else { return nil }
+                url = next
+                continue
+            }
             return String(decoding: data, as: UTF8.self)
         }
         return nil

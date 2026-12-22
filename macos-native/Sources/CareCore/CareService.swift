@@ -99,6 +99,9 @@ public struct CareDependencies: Sendable {
     public var confirm: @Sendable (ConfirmPrompt) async -> Bool
     /// The names of the open apps in lower case; nil when that could not be found out.
     public var openApps: @Sendable () async -> Set<String>?
+    /// Looks at what is open now, and answers whether the app that owns a cache folder of this name is; nil when that
+    /// could not be found out. Left out, nothing with a `cacheFolder` can be removed.
+    public var openOwners: @Sendable () async -> (@Sendable (_ cacheFolder: String) -> Bool)?
     /// The folders iCloud keeps in step; see `CloudFolders`.
     public var syncedFolders: @Sendable () async -> [String]
     public var thumbnail: @Sendable (String) async -> [UInt8]?
@@ -113,6 +116,7 @@ public struct CareDependencies: Sendable {
                 confirm: @escaping @Sendable (ConfirmPrompt) async -> Bool,
                 openApps: @escaping @Sendable () async -> Set<String>?,
                 syncedFolders: @escaping @Sendable () async -> [String],
+                openOwners: @escaping @Sendable () async -> (@Sendable (String) -> Bool)? = { nil },
                 thumbnail: @escaping @Sendable (String) async -> [UInt8]? = { _ in nil },
                 progress: @escaping @Sendable (CareProgress) -> Void = { _ in },
                 log: @escaping @Sendable (String, Int) -> Void = { _, _ in },
@@ -123,6 +127,7 @@ public struct CareDependencies: Sendable {
         self.confirm = confirm
         self.openApps = openApps
         self.syncedFolders = syncedFolders
+        self.openOwners = openOwners
         self.thumbnail = thumbnail
         self.progress = progress
         self.log = log
@@ -289,8 +294,8 @@ public actor CareService {
         guard await deps.confirm(Self.question(chosen.map(\.item))) else { return .declined }
 
         let synced = await deps.syncedFolders(), plans = plan(chosen, ticked)
-        var report = RemovalReport(), gone = 0, partly = 0, keptApps = Set<String>()
-        var apps: Set<String>?, asked: Date?
+        var report = RemovalReport(), gone = 0, partly = 0, keptApps: [String: String] = [:]
+        var apps: Set<String>?, asked: Date?, owners: (@Sendable (String) -> Bool)?, askedOwners: Date?
         for (n, choice) in chosen.enumerated() {
             let item = choice.item, plan = plans[PathKey(choice.target.path)]!
             deps.progress(CareProgress(section: item.section, text: item.name, fraction: Double(n) / Double(chosen.count)))
@@ -300,7 +305,12 @@ public actor CareService {
                 if let apps { if apps.contains(quit.lowercased()) { kept = "Quit \(quit) first." } }
                 else { kept = "Memory Guard could not check whether \(quit) is open." }
             }
-            if kept == nil, !item.finding.isApp, let app = item.appID, keptApps.contains(app) { kept = Reason.appKept }
+            if kept == nil, let folder = item.cacheFolder {
+                if askedOwners.map({ deps.now().timeIntervalSince($0) > 0.5 }) ?? true { owners = await deps.openOwners(); askedOwners = deps.now() }
+                if let owners { if owners(folder) { kept = "Quit \(item.quit ?? "the app that uses it") first." } }
+                else { kept = "Memory Guard could not check whether its app is open." }
+            }
+            if kept == nil, !item.finding.isApp, let app = item.appID { kept = keptApps[app] }
             if kept == nil, item.mode == .trash, CloudFolders.contain(choice.target.path, synced) { kept = CloudFolders.reason }
             let lastCopy = item.set == nil ? Reason.holdsLastCopy : Reason.lastCopy
             let fate = if let kept { Fate.kept(kept) } else {
@@ -309,7 +319,7 @@ public actor CareService {
             switch fate {
             case .kept(let reason):
                 report.failed.append(.init(id: choice.id, name: item.name, reason: reason))
-                if item.finding.isApp, let app = item.appID { keptApps.insert(app) }
+                if item.finding.isApp, let app = item.appID { keptApps[app] = Reason.appKept }
                 continue
             case .partly(let part):
                 report.failed.append(.init(id: choice.id, name: item.name, reason: "\(Reason.onlyPart) \(part.cause.removalReason)"))
@@ -320,7 +330,9 @@ public actor CareService {
             case .removed:
                 report.bytes += item.bytes
                 gone += 1
-            case .alreadyGone: break
+            case .alreadyGone:
+                // It may only have moved. Its data goes with an app that this run removed, never with one that vanished.
+                if item.finding.isApp, let app = item.appID { keptApps[app] = Reason.appMoved }
             }
             report.removed += plan.ids // also where it is listed again
             plan.ids.forEach { items[$0] = nil }

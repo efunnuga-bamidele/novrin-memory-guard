@@ -57,7 +57,7 @@ public struct AppsScanner: SectionScanner {
         let entries = try Self.entries(home: context.home, &limits)
 
         let (uninstall, apps) = try await Self.installed(context, inventory, known, entries, &limits)
-        let leftovers = try await Self.leftovers(context, inventory, known, entries, isUnsure: inventory.isUnsure || helpers.isUnsure, &limits)
+        let leftovers = try await Self.leftovers(context, inventory, known, helpers.paths, entries, isUnsure: inventory.isUnsure || helpers.isUnsure, &limits)
         context.progress("Applications", 1)
         return ScanFindings(groups: [
             ItemGroup(id: Self.uninstallGroup, title: "Uninstall apps",
@@ -160,7 +160,7 @@ public struct AppsScanner: SectionScanner {
         let entry: LibraryEntry
     }
 
-    private static func leftovers(_ context: ScanContext, _ inventory: AppsInventory, _ known: [AppsInventory.Known], _ entries: [LibraryEntry],
+    private static func leftovers(_ context: ScanContext, _ inventory: AppsInventory, _ known: [AppsInventory.Known], _ helpers: [String], _ entries: [LibraryEntry],
                                   isUnsure: Bool, _ limits: inout Limits) async throws -> [FoundItem] {
         let unknown = "Leftovers were not looked for, because "
         if isUnsure {
@@ -177,9 +177,10 @@ public struct AppsScanner: SectionScanner {
         let gone = try await goneIDs(candidates, context, &limits)
         let left = candidates.filter { gone.contains($0.id) }
 
-        // A shared folder can carry a name unlike its app's, so every installed app is asked which ones it uses.
-        let signatures = left.contains { $0.entry.area.isShared } ? try await appsConcurrentMap(inventory.apps, limit: 6) { _, app in
-            await context.run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", app.path])
+        // A shared folder can carry a name unlike its app's, so every installed app is asked which ones it uses,
+        // and so is every helper inside it: an extension can have a shared folder that its app does not name.
+        let signatures = left.contains { $0.entry.area.isShared } ? try await appsConcurrentMap(inventory.apps.map(\.path) + helpers, limit: 6) { _, path in
+            await context.run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", path])
         } : []
         if signatures.contains(nil) {
             limits.add("Shared folders of deleted apps were left out, because Memory Guard could not see which ones your apps use.")
@@ -242,6 +243,9 @@ public struct AppsScanner: SectionScanner {
         guard let agent = AppsPropertyList.read(file),
               let program = AppsPropertyList.text(agent["Program"]) ?? AppsPropertyList.text((agent["ProgramArguments"] as? [Any])?.first),
               program.utf8.first == UInt8(ascii: "/") else { return false }
+        // A program on a disk that is not connected now is not gone.
+        let parts = AppsText.parts(program, by: "/")
+        if parts.count > 2, parts[1] == "Volumes", TrashCan.isMissing("/Volumes/\(parts[2])") { return false }
         return TrashCan.isMissing(program)
     }
 

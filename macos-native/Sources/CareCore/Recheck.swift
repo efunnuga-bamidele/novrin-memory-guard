@@ -12,6 +12,7 @@ enum Reason {
     static let refused = "macOS did not allow it."
     static let failed = "It could not be removed."
     static let onlyPart = "Only part of it was deleted."
+    static let appMoved = "Its app is not where it was at the scan, so the data was kept. Scan again."
     static let appKept = "The app was not removed, so its data was kept."
     static let lastCopy = "It is the last copy, so it was kept."
     static let holdsLastCopy = "It is, or holds, the last copy of a duplicate file, so it was kept."
@@ -66,12 +67,17 @@ struct Target: Sendable {
         }
         let now = FileIdentity(stat)
         guard let identity, identity.isSameFile(as: now) else { return Reason.changed }
-        guard mode == .trash else { return nil } // logs and caches are written all the time
+        // A single file must also have the size and time it had at the scan. The exception is what apps write to all the
+        // time, which goes for good on its identity alone: caches, logs and browsing data in the Library, except Developer.
+        if mode == .delete, let inside = path.below(home.appendingPath("Library")), !Self.developer.matches(inside) { return nil }
         if !stat.isDirectory { return identity.hasSameContent(as: now) ? nil : Reason.changed }
+        if mode == .delete { return nil }
         // A walk that did not finish says nothing about what is inside, so it counts as private.
         if path.below(home.appendingPath("Library")) != nil, (try? FileTree.isVault(path)) ?? true { return Reason.isPrivate }
         return nil
     }
+
+    private static let developer = Pattern("^Developer/")
 
     /// Whether this is still there, unchanged since the scan.
     var survives: Bool {

@@ -77,6 +77,16 @@ private func release(_ build: String, _ short: String, _ more: String = "") -> S
         #expect(await AppsResolver.live("localhost").contains("127.0.0.1"))
     }
 
+    @Test func anAnswerFromAPrivateAddressIsNotUsed() async {
+        @Sendable func from(_ address: String?, _ status: Int = 200) -> AppsFetcher.Answer {
+            .init(status: status, location: "https://b.example/2", body: AsyncThrowingStream { $0.yield(Data("text".utf8)); $0.finish() }, address: { address })
+        }
+        for (address, text) in [("10.0.0.1", nil), ("93.184.215.14", "text"), (nil, "text")] as [(String?, String?)] {
+            #expect(await web { _ in from(address) }.text(at: "https://a.example/1") == text)
+        }
+        #expect(await web { $0.url!.host() == "a.example" ? from("127.0.0.1", 302) : from(nil) }.text(at: "https://a.example/1") == nil)
+    }
+
     @Test func sizeAndTimeAreLimited() async {
         func sized(_ count: Int) -> AppsWeb { web { _ in .chunks([Data(repeating: 65, count: 1 << 20), Data(repeating: 65, count: count - 1 << 20)]) } }
         let url = "https://a.example/1"

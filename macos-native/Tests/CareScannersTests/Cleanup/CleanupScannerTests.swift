@@ -106,6 +106,18 @@ private extension ScanFindings {
         #expect(try cache("Nice Notes").selected, "an app that is not open stays ticked")
     }
 
+    @Test func everyCacheSaysWhoseItIsAlsoWhenThatAppWasOpen() async throws {
+        let rig = try CleanupRig(full), chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n"
+        for ps in ["", chrome] {
+            let found = try await rig.scan(ps: ps)
+            #expect(found.items("browser").allSatisfy { $0.quit == "Google Chrome" })
+            #expect(found.items("caches").allSatisfy { $0.cacheFolder != nil })
+        }
+        let isOpen = try #require(await OpenPrograms.owners(rig.run(chrome)))
+        #expect(isOpen("Google") && isOpen("com.google.Chrome.helper") && !isOpen("com.example.notes"))
+        #expect(await OpenPrograms.owners(rig.run(nil)) == nil)
+    }
+
     @Test func whenTheOpenAppsCannotBeListedNoCacheIsTicked() async throws {
         let found = try await CleanupRig(full).scan(ps: nil)
         #expect(found.ticked("caches").isEmpty && found.ticked("browser").isEmpty)
