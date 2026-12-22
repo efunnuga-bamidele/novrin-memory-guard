@@ -35,6 +35,8 @@ public struct FoundItem: Sendable {
     public var kind: ItemKind?
     /// The app that must not be open while this goes.
     public var quit: String?
+    /// For a cache: the folder whose name tells which app owns it. Asked again at removal, whatever was open at the scan.
+    public var cacheFolder: String?
     /// The bundle id of the app that this is, or belongs to.
     public var appID: String?
     /// Anything more that the section's own view or actions need.
@@ -42,7 +44,7 @@ public struct FoundItem: Sendable {
 
     public init(path: String?, name: String, bytes: Int = 0, detail: String? = nil, mode: RemovalMode, selected: Bool = false,
                 blocked: String? = nil, set: String? = nil, date: Date? = nil, kind: ItemKind? = nil, quit: String? = nil,
-                appID: String? = nil, meta: (any Sendable)? = nil) {
+                cacheFolder: String? = nil, appID: String? = nil, meta: (any Sendable)? = nil) {
         self.path = path
         self.name = name
         self.bytes = bytes
@@ -54,6 +56,7 @@ public struct FoundItem: Sendable {
         self.date = date
         self.kind = kind
         self.quit = quit
+        self.cacheFolder = cacheFolder
         self.appID = appID
         self.meta = meta
     }

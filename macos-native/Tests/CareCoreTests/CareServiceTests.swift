@@ -82,6 +82,24 @@ import Testing
         #expect(!r.home.exists("Library/Caches/c") && r.home.exists("Documents/keep/a"))
     }
 
+    /// Read in full at the scan, but part of it may not be changed.
+    @Test(.disabled(if: getuid() == 0)) func aDeleteThatStopsPartWaySaysSoAndCountsWhatItFreed() async throws {
+        let r = try Rig { home, _ in
+            for n in 0..<40 { home.put("Library/Caches/c/f\(n)", String(repeating: "x", count: 5000)) }
+            home.put("Library/Caches/c/shut/b", String(repeating: "x", count: 5000)); home.setMode("Library/Caches/c/shut", 0o500)
+            return one([row(home.at("Library/Caches/c"), try FileTree.size(of: home.at("Library/Caches/c")), .delete)])
+        }
+        let folder = r.home.at("Library/Caches/c"), items = try await r.items(), before = try FileTree.size(of: folder)
+        let first = try await r.remove(items), left = try FileTree.size(of: folder)
+        #expect(left > 0 && left < before)
+        #expect(first.removed.isEmpty && first.bytes == before - left)
+        #expect(first.failed.map(\.reason) == ["Only part of it was deleted. macOS did not allow it."])
+        #expect(r.logged.value == ["Removed only part of 1 item. \(before - left)"])
+        r.home.setMode("Library/Caches/c/shut", 0o700)
+        let second = try await r.remove(items)
+        #expect(second.removed.count == 1 && first.bytes + second.bytes == before, "no byte is counted twice")
+    }
+
     @Test func oneCopyOfASetSurvivesEvenIfTheUntickedCopyVanished() async throws {
         let scan: @Sendable (TempHome, CareSection) -> [ItemGroup<FoundItem>] = { home, _ in one(["1", "2", "3"].map { row(home.put("Downloads/\($0)", "same"), 4, set: "s") }) }
         let all = try Rig(scan: scan)
@@ -145,6 +163,41 @@ import Testing
             #expect(r.trashed.value.count == left)
             if refused { #expect(out.failed.map(\.reason) == [Reason.refused, Reason.appKept]) }
         }
+    }
+
+    @Test func anAppThatMovedSinceTheScanKeepsItsData() async throws {
+        let r = try Rig { home, _ in
+            home.put("Applications/Foo.app/Contents/a"); home.put("Library/Containers/com.foo.app/a")
+            return one([row(home.at("Applications/Foo.app"), kind: .app, app: "com.foo"), row(home.at("Library/Containers/com.foo.app"), kind: "App data", app: "com.foo")])
+        }
+        let items = try await r.items(.apps)
+        r.home.put("Applications/Sub/a"); r.home.move("Applications/Foo.app", "Applications/Sub/Foo.app")
+        let out = try await r.remove(items)
+        #expect(r.trashed.value.isEmpty && out.failed.map(\.reason) == [Reason.appMoved])
+    }
+
+    @Test func aCacheWhoseOwnerIsOpenAtRemovalStaysAlsoWhenNobodyCanTell() async throws {
+        let answers: [((@Sendable (String) -> Bool)?, Int)] = [({ $0 == "com.foo" }, 0), (nil, 0), ({ _ in false }, 1)]
+        for (owners, gone) in answers {
+            let r = try Rig(openOwners: { owners }) { home, _ in
+                one([FoundItem(path: home.put("Library/Caches/com.foo"), name: "Foo", bytes: 1, mode: .delete, cacheFolder: "com.foo")]) }
+            #expect(try await r.remove(try await r.items(.cleanup)).removed.count == gone)
+        }
+    }
+
+    /// Caches and logs change all the time; a file in the Trash or of a developer tool should not.
+    @Test func aFileThatChangedIsNotDeletedForGoodUnlessItIsACacheOrLog() async throws {
+        let names = [".Trash/a", "Library/Developer/CoreSimulator/Caches/a", "Library/Caches/a", "Library/Logs/a"]
+        let r = try Rig { home, _ in one(names.map { row(home.put($0, "x"), 1, .delete) }) }
+        let items = try await r.items(.cleanup)
+        #expect(items.allSatisfy { $0.blocked == nil })
+        for name in names {
+            let file = try FileHandle(forWritingTo: URL(fileURLWithPath: r.home.at(name)))
+            try file.seekToEnd(); try file.write(contentsOf: Data("more".utf8)); try file.close()
+        }
+        let out = try await r.remove(items)
+        #expect(out.failed.map(\.reason) == [Reason.changed, Reason.changed] && out.removed.count == 2)
+        #expect(names.map(r.home.exists) == [true, true, false, false])
     }
 
     @Test func nothingICloudKeepsInStepCanGoAlsoWhenThatStartsAfterTheScan() async throws {

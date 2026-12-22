@@ -138,6 +138,27 @@ import Testing
         #expect(out.left == [] && out.limits.contains("Shared folders"))
     }
 
+    @Test func aFolderThatOnlyAHelperOrADeeplyNestedAppUsesIsNoLeftover() async throws {
+        let r = try AppsRig(extra: { tool, arguments in
+            guard tool == "/usr/bin/codesign" else { return nil }
+            let path = arguments.last!
+            return path.hasSuffix("P.appex") ? "<string>group.org.helper.box</string>" : path.hasSuffix("Deep.app") ? "<string>group.org.nested.box</string>" : "<plist></plist>"
+        })
+        r.app("Foo", "com.foo.app"); r.plist("Applications/Foo.app/Contents/PlugIns/P.appex/Contents/Info.plist", ["CFBundleIdentifier": "com.foo.app.p"])
+        r.app("A/B/Deep", "net.deep.app")
+        for name in ["group.org.helper.box", "group.org.nested.box", "group.org.gone.box", "group.net.deep.more"] { r.put("Library/Group Containers/\(name)/x") }
+        let out = try await r.scan()
+        #expect(out.left == ["Group Containers/group.org.gone.box"])
+        #expect(out.uninstall.map(\.name) == ["Foo"], "an app that deep is known, not offered")
+    }
+
+    @Test func aBackgroundItemOnADiskThatIsNotConnectedIsNoLeftover() async throws {
+        let r = try AppsRig(); r.app("Foo", "com.foo.app")
+        r.plist("Library/LaunchAgents/org.away.tool.plist", ["Program": "/Volumes/mg test, not connected/tool"])
+        r.plist("Library/LaunchAgents/org.gone.tool.plist", ["Program": "/Applications/Gone of mg test.app/x"])
+        #expect(try await r.scan().left == ["LaunchAgents/org.gone.tool.plist"])
+    }
+
     /// A name that starts with a combining accent joins the "/" or "." before it into one character.
     @Test func namesThatStartWithACombiningAccentAreReadByBytes() async throws {
         let r = try AppsRig(ps: "~/Applications/\u{301}Foo.app/\u{301}x\n"); r.app("\u{301}Foo", "com.foo.app")

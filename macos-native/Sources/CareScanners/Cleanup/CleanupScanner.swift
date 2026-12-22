@@ -48,6 +48,7 @@ private struct CleanupPass {
     var draft: SystemScan.Draft
 
     private static let day: TimeInterval = 24 * 3600
+    private static let notWhole = "Memory Guard could not read all of it, so it stays."
     private static let openNow = "Open now: quit it first for a full clean"
     /// Folders of ~/Library/Caches that hold downloads or builds, slow to get back. Lower case.
     private static let developerCaches: Set = ["homebrew", "electron", "electron-builder", "ms-playwright", "ms-playwright-go", "pip", "cocoapods",
@@ -124,7 +125,7 @@ private struct CleanupPass {
         for profile in draft.profiles(home: context.home, for: ["browser"]) {
             context.progress(profile.label, 0.5)
             let isOpen = running?.names.contains(profile.browser.lowercased()) ?? false
-            let owner = isOpen ? Owner(detail: Self.openNow) : Owner(select: running != nil, quit: profile.browser)
+            let owner = isOpen ? Owner(detail: Self.openNow, quit: profile.browser) : Owner(select: running != nil, quit: profile.browser)
             for entry in draft.list(["browser"], profile.path, "The \(profile.label) profile") where Policy.cacheFolders.contains(entry.name) {
                 try add(entry.path, entry.stat, to: "browser", "Some browser caches",
                         name: "\(profile.label): \(Self.cacheNames[entry.name] ?? entry.name)", owner: owner)
@@ -176,15 +177,16 @@ private struct CleanupPass {
     private struct Owner {
         var select = false
         var detail: String?
-        /// Asked again when it is removed.
+        /// Both asked again when it is removed, also when the app was open now.
         var quit: String?
+        var folder: String?
     }
 
     private func owner(_ folder: String) -> Owner {
-        if SystemScan.isApple(folder) { return Owner(detail: "macOS cache") }
-        if apps.isOpen(folder) { return Owner(detail: Self.openNow) }
-        let name = apps.name(folder)
-        return Owner(select: running != nil, quit: name == folder ? nil : name)
+        if SystemScan.isApple(folder) { return Owner(detail: "macOS cache", folder: folder) }
+        let found = apps.name(folder), name = found == folder ? nil : found
+        if apps.isOpen(folder) { return Owner(detail: Self.openNow, quit: name, folder: folder) }
+        return Owner(select: running != nil, quit: name, folder: folder)
     }
 
     /// Measures something and lists it, unless there is nothing to offer. `what` names it if it cannot be read;
@@ -201,8 +203,10 @@ private struct CleanupPass {
             draft.failed([group], what, many: true, error)
         }
         if !keepsAll, isClosed || (isWhole && bytes == 0) { return } // unreadable (said in limits), or empty
+        // Deleting for good would take the part that can be reached and leave the rest.
+        let blocked = refusal ?? (mode == .delete && !isWhole ? Self.notWhole : nil)
         draft.add(FoundItem(path: path, name: name, bytes: bytes, detail: detail ?? owner.detail, mode: mode,
-                            selected: owner.select && isWhole && refusal == nil, blocked: refusal, date: date, quit: owner.quit), to: group)
+                            selected: owner.select && isWhole && blocked == nil, blocked: blocked, date: date, quit: owner.quit, cacheFolder: owner.folder), to: group)
     }
 
     private func at(_ rel: String) -> String { SystemScan.join(context.home, rel) }

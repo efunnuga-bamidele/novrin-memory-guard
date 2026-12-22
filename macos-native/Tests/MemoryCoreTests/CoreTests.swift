@@ -57,6 +57,24 @@ import Testing
         #expect(raw["later"] == .object([.init("list", .array([.int(1), .null])), .init("n", .double(1.5)), .init("on", .bool(true))]))
     }
 
+    @Test func aDamagedSettingsFileIsKeptAndAnUnreadableOneIsNotWrittenOver() async throws {
+        let dir = try TempFolder(), mg = MemoryGuard(folder: dir.path, home: "/", system: FakeMac()), file = dir.path + "/settings.json"
+        func others() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.contains("damaged") } }
+        for (n, text) in [#"{"muted":["a"]} x"#, "[1]"].enumerated() {
+            try dir.put("settings.json", text)
+            #expect(await mg.settings() == GuardSettings())
+            _ = try await mg.change(.warnLow(false))
+            #expect(try others().count == n + 1)
+        }
+        #expect(try others().contains { try dir.text($0) == #"{"muted":["a"]} x"# })
+        guard getuid() != 0 else { return }
+        try dir.put("settings.json", #"{"muted":["a"]}"#)
+        #expect(chmod(file, 0) == 0)
+        await #expect(throws: (any Error).self) { _ = try await mg.change(.warnLow(false)) }
+        #expect(chmod(file, 0o600) == 0)
+        #expect(try dir.text("settings.json") == #"{"muted":["a"]}"#)
+    }
+
     @Test func logRotatesAndReadsNewestFirstWithinTheDaysAsked() throws {
         let dir = try TempFolder()
         var log = LogFile(folder: dir.path)

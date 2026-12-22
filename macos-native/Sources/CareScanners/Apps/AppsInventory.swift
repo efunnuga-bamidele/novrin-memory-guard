@@ -1,7 +1,8 @@
 import CareCore
 import Foundation
 
-/// Every app bundle in the application folders and one folder below them.
+/// Every app bundle in the application folders and the folders inside them. Those more than one folder down are known,
+/// so that their files are not taken for leftovers, but never offered.
 struct AppsInventory: Sendable {
     struct App: Sendable {
         /// Its place in `apps`. Two copies of an app share an id, never this.
@@ -15,7 +16,7 @@ struct AppsInventory: Sendable {
         let feed: String?
         let path: String
         let isLink: Bool
-        /// Apple's or Memory Guard's own, which is never offered.
+        /// Apple's or Memory Guard's own, or too deep in the folders to be offered.
         let isOffLimits: Bool
     }
 
@@ -34,44 +35,45 @@ struct AppsInventory: Sendable {
     static func defaultFolders(home: String) -> [String] { ["/Applications", AppsText.path(home, "Applications")] }
 
     init(folders: [String]) async throws {
-        var bundles: [FileTree.Entry] = [], isUnsure = false
-        for folder in folders {
+        var bundles: [(entry: FileTree.Entry, isDeep: Bool)] = [], isUnsure = false
+        func look(in folder: String, depth: Int) throws {
             for entry in FileTree.children(of: folder, onError: { _, _ in isUnsure = true }) {
                 try Task.checkCancellation()
-                if Self.isApp(entry) { bundles.append(entry) }
-                else if entry.stat.isDirectory, entry.name.utf8.first != UInt8(ascii: ".") {
-                    bundles += FileTree.children(of: entry.path, onError: { _, _ in isUnsure = true }).filter(Self.isApp)
-                }
+                if Self.isApp(entry) { bundles.append((entry, depth > 1)); continue }
+                guard entry.stat.isDirectory, entry.name.utf8.first != UInt8(ascii: ".") else { continue }
+                if depth < Self.deepest { try look(in: entry.path, depth: depth + 1) } else { isUnsure = true }
             }
         }
+        for folder in folders { try look(in: folder, depth: 0) }
         self.isUnsure = isUnsure
-        for bundle in bundles {
+        for (bundle, isDeep) in bundles {
             try Task.checkCancellation()
-            if let app = Self.app(bundle, number: apps.count) { apps.append(app) } else {
+            if let app = Self.app(bundle, number: apps.count, isDeep: isDeep) { apps.append(app) } else {
                 unread.append(Self.name(of: bundle))
                 self.isUnsure = true
             }
         }
     }
 
-    /// The ids of the helpers inside the apps, and whether every one could be read.
-    func helpers() throws -> (known: [Known], isUnsure: Bool) {
-        var known: [Known] = [], isUnsure = false
+    /// The ids and places of the helpers inside the apps, and whether every one could be read.
+    func helpers() throws -> (known: [Known], paths: [String], isUnsure: Bool) {
+        var known: [Known] = [], paths: [String] = [], isUnsure = false
         for app in apps {
             for folder in Self.helperFolders {
                 try Task.checkCancellation()
                 for helper in FileTree.children(of: AppsText.path(app.path, folder), onError: { _, _ in isUnsure = true }) where helper.stat.isDirectory {
                     let file = AppsText.path(helper.path, "Contents/Info.plist")
                     guard AppsText.exists(file) else { continue }
+                    paths.append(helper.path)
                     guard let info = AppsPropertyList.read(file) else { isUnsure = true; continue }
                     if let id = AppsPropertyList.text(info["CFBundleIdentifier"]) { known.append(Known(id: id, app: app)) }
                 }
             }
         }
-        return (known, isUnsure)
+        return (known, paths, isUnsure)
     }
 
-    private static func app(_ bundle: FileTree.Entry, number: Int) -> App? {
+    private static func app(_ bundle: FileTree.Entry, number: Int, isDeep: Bool) -> App? {
         // An iPhone or iPad app on the Mac keeps its Info.plist behind WrappedBundle.
         let files = ["Contents/Info.plist", "WrappedBundle/Info.plist"].map { AppsText.path(bundle.path, $0) }
         guard let file = files.first(where: AppsText.exists), let info = AppsPropertyList.read(file) else { return nil }
@@ -82,7 +84,7 @@ struct AppsInventory: Sendable {
         if let other = text("CFBundleName").map(AppsText.folded), other != names[0] { names.append(other) }
         return App(number: number, id: id, name: name, names: names, version: text("CFBundleShortVersionString") ?? build, build: build,
                    feed: text("SUFeedURL"), path: bundle.path, isLink: bundle.stat.isLink,
-                   isOffLimits: apple.matches(id) || own.matches(id) || own.matches(bundle.path))
+                   isOffLimits: isDeep || apple.matches(id) || own.matches(id) || own.matches(bundle.path))
     }
 
     private static func isApp(_ entry: FileTree.Entry) -> Bool {
@@ -90,6 +92,8 @@ struct AppsInventory: Sendable {
     }
     private static func name(of bundle: FileTree.Entry) -> String { appEnding.removed(from: bundle.name) }
 
+    /// How many folders down apps are looked for. Anything deeper makes the inventory unsure.
+    private static let deepest = 4
     private static let helperFolders = ["Contents/Library/LoginItems", "Contents/PlugIns", "Contents/XPCServices"]
     private static let appEnding = AppsPattern(#"\.app\z"#, ignoringCase: true)
     private static let validID = AppsPattern(#"^[A-Za-z0-9][A-Za-z0-9._@+-]{0,199}\z"#)

@@ -106,6 +106,18 @@ private extension ScanFindings {
         #expect(try cache("Nice Notes").selected, "an app that is not open stays ticked")
     }
 
+    @Test func everyCacheSaysWhoseItIsAlsoWhenThatAppWasOpen() async throws {
+        let rig = try CleanupRig(full), chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n"
+        for ps in ["", chrome] {
+            let found = try await rig.scan(ps: ps)
+            #expect(found.items("browser").allSatisfy { $0.quit == "Google Chrome" })
+            #expect(found.items("caches").allSatisfy { $0.cacheFolder != nil })
+        }
+        let isOpen = try #require(await OpenPrograms.owners(rig.run(chrome)))
+        #expect(isOpen("Google") && isOpen("com.google.Chrome.helper") && !isOpen("com.example.notes"))
+        #expect(await OpenPrograms.owners(rig.run(nil)) == nil)
+    }
+
     @Test func whenTheOpenAppsCannotBeListedNoCacheIsTicked() async throws {
         let found = try await CleanupRig(full).scan(ps: nil)
         #expect(found.ticked("caches").isEmpty && found.ticked("browser").isEmpty)
@@ -141,6 +153,19 @@ private extension ScanFindings {
         defer { rig.home.setMode("Library/Caches/com.half/shut", 0o700) }
         let found = try await rig.scan()
         #expect(found.items("caches").count == 1 && found.ticked("caches").isEmpty && found.limits.count == 1)
+    }
+
+    @Test(.disabled(if: getuid() == 0)) func whatCouldNotBeReadInFullCannotBeDeletedForGoodInAnyGroup() async throws {
+        let halves = ["Library/Caches/com.half", "\(support)/Google/Chrome/Default/Cache", "Library/Logs/half", ".npm/_cacache/half", ".Trash/half"]
+        let mail = "\(Policy.mailCopies)/half", rig = try CleanupRig((halves + [mail]).flatMap { ["\($0)/a", "\($0)/shut/b"] })
+        for path in halves + [mail] { rig.home.setMode("\(path)/shut", 0) }
+        defer { for path in halves + [mail] { rig.home.setMode("\(path)/shut", 0o700) } }
+        let items = try await rig.scan().groups.flatMap(\.items)
+        #expect(rig.rel(items.filter { $0.mode == .delete }) == halves.sorted())
+        for item in items {
+            // The Trash takes a folder whole, so that one may still go.
+            #expect(item.blocked == (item.mode == .delete ? "Memory Guard could not read all of it, so it stays." : nil) && !item.selected, "\(item.path!)")
+        }
     }
 
     @Test func linksAreNotFollowedAndATrashItemThatMayNotGoIsStillShown() async throws {
