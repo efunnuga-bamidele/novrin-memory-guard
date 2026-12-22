@@ -16,6 +16,9 @@ let package = Package(
         .target(name: "CareScanners", dependencies: ["CareCore"]),
         // The memory watcher: readings, levels, suggestions, history.
         .target(name: "MemoryCore"),
+        // The window's model and section descriptions. It becomes an executableTarget once the app host is added.
+        .target(name: "MemoryGuardApp", dependencies: ["CareCore", "CareScanners", "MemoryCore"]),
+        .testTarget(name: "MemoryGuardAppTests", dependencies: ["MemoryGuardApp", "CareCore"]),
         .testTarget(name: "CareCoreTests", dependencies: ["CareCore"]),
         .testTarget(name: "CareScannersTests", dependencies: ["CareScanners", "CareCore"]),
         .testTarget(name: "MemoryCoreTests", dependencies: ["MemoryCore"]),
