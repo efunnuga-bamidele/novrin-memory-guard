@@ -11,7 +11,8 @@ let package = Package(
     ],
     targets: [
         // What may be removed, and the only code that removes it.
-        .target(name: "CareCore"),
+        .target(name: "CareCore", dependencies: ["CRemoveFile"]),
+        .target(name: "CRemoveFile"),
         // One folder per section: Cleanup, Protection, Performance, Apps, Clutter, Lens.
         .target(name: "CareScanners", dependencies: ["CareCore"]),
         // The memory watcher: readings, levels, suggestions, history.
