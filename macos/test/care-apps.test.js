@@ -34,6 +34,7 @@ function rig(t, { ps = '', mdfind = () => '', extra = () => undefined } = {}) {
     if (cmd === '/usr/bin/sw_vers') return '15.2\n';
     if (cmd === '/usr/bin/mdfind') return /com\.apple\.finder/.test(args[0]) ? '/System/Library/CoreServices/Finder.app\n' : mdfind(args[0]);
     if (cmd === '/usr/bin/open') return '';
+    if (cmd === '/usr/bin/codesign') return '<plist></plist>';
     throw new Error(`unexpected command ${cmd}`);
   };
   const scan = () => scanner.scan({ home, now: NOW, opts: {}, progress() {}, run }, { folders });
@@ -100,7 +101,8 @@ test('apps: leftovers are offered only when nothing suggests the app is still he
   r.put('Library/Containers/org.fresh.app/Data/deep/file', 'x', new Date(NOW - 5 * 864e5)); fs.utimesSync(path.join(r.home, 'Library/Containers/org.fresh.app'), OLD, OLD);
   r.put('Library/Application Support/org.gone.app/x'); r.put('Library/Preferences/org.gone.app.lockfile');
   const out = await r.scan();
-  assert.deepEqual(left(out), [...clean.map((f) => f.replace(/\/x$/, '')), 'LaunchAgents/org.gone.app.plist'].sort());
+  assert.deepEqual(left(out), [...clean.map((f) => f.replace(/\/x$/, '')), 'LaunchAgents/org.gone.app.plist', 'Containers/org.fresh.app'].sort());
+  assert.match(group(out, 'leftovers').find((i) => i.name === 'org.fresh.app').detail, /last 30 days/); assert.ok(group(out, 'leftovers').every((i) => !i.selected));
   assert.ok(asked.some((q) => q.includes("kMDItemCFBundleIdentifier == 'org.gone.app'")));
   assert.ok(out.limits.some((l) => /Spotlight/.test(l)));
 });
@@ -247,4 +249,11 @@ test('apps: a helper\'s container with the team id in front belongs to its app; 
   const r = rig(t); r.app('Foo', 'com.foo.app');
   for (const p of ['Containers/ABCDE12345.com.foo.app.Helper', 'Application Scripts/ABCDE12345.com.foo.app', 'Containers/ABCDE12345.com.foo.apple', 'Containers/ABCDE12345.org.com.foo.app']) r.put(`Library/${p}/x`);
   assert.deepEqual(dataOf(await r.scan(), 'com.foo.app'), ['Application Scripts/ABCDE12345.com.foo.app', 'Containers/ABCDE12345.com.foo.app.Helper']);
+});
+
+test('apps: a shared folder is a leftover only when no installed app says it uses it', async (t) => {
+  const make = (answer) => { const r = rig(t, { extra: (cmd) => (cmd === '/usr/bin/codesign' ? answer : undefined) }); r.app('Foo', 'com.foo.app');
+    for (const n of ['ABCDE12345.org.gone.app', 'group.org.family.shared', 'ABCDE12345.com.foo.x', '243LU875E5.groups.com.apple.podcasts']) r.put(`Library/Group Containers/${n}/x`); return r; };
+  assert.deepEqual(left(await make('<array><string>group.org.family.shared</string></array>').scan()), ['Group Containers/ABCDE12345.org.gone.app']);
+  const out = await make(null).scan(); assert.deepEqual(left(out), []); assert.match(out.limits.join(), /Shared folders/);
 });

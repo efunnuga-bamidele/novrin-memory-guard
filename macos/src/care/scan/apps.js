@@ -16,7 +16,7 @@ const AREAS = { 'Application Support': 'Support files', Preferences: 'Settings',
 const BY_NAME = ['Application Support', 'Caches', 'Logs'];
 /** Where leftovers are looked for, and the ending each folder adds to the app's id. */
 const LEFT = { Containers: '', Preferences: '.plist', 'Saved Application State': '.savedState', HTTPStorages: '(.binarycookies)?', WebKit: '',
-  'Application Scripts': '', LaunchAgents: '.plist' };
+  'Application Scripts': '', 'Group Containers': '', LaunchAgents: '.plist' };
 const HELPERS = ['Contents/Library/LoginItems', 'Contents/PlugIns', 'Contents/XPCServices'];
 const REVERSE_DNS = /^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9_-]+){2,}$/;
 /** Ids that belong to macOS (is.workflow is Shortcuts, org.cups is printing) or to Novrin. */
@@ -185,7 +185,6 @@ async function scan(ctx, { folders = defaultFolders(ctx.home) } = {}) {
     if (!id || !REVERSE_DNS.test(id) || SYSTEM.test(id) || policy.check(e.path, 'trash', home)) continue;
     const low = id.toLowerCase();
     if (vendors.has(vendor(id)) || ids.some((k) => low.startsWith(k) || k.startsWith(low))) continue;
-    if (now - e.stat.mtimeMs < 30 * DAY) continue;
     candidates.push({ ...e, id });
   }
   const unknown = 'Leftovers were not looked for, because ';
@@ -200,12 +199,18 @@ async function scan(ctx, { folders = defaultFolders(ctx.home) } = {}) {
       if (out == null) limits.add('Some possible leftovers were left out, because Spotlight search did not answer.');
       else if (!out.trim()) gone.add(id);
     });
+    // A shared folder can carry a name unlike its app's, so every installed app is asked which ones it uses.
+    const shared = candidates.some((c) => c.area === 'Group Containers' && gone.has(c.id))
+      ? await pool(found.apps, 6, (a) => run('/usr/bin/codesign', ['-d', '--entitlements', '-', '--xml', a.path])) : [];
+    if (shared.includes(null)) limits.add('Shared folders of deleted apps were left out, because Memory Guard could not see which ones your apps use.');
     for (const c of candidates.filter((x) => gone.has(x.id))) {
+      if (c.area === 'Group Containers' && shared.some((s) => s == null || s.includes(`>${c.name}<`))) continue;
       if (c.area === 'LaunchAgents' && !(await orphanAgent(run, c.path))) continue;
       const m = measure(c);
       if (!m.whole) { noAccess(`Part of Library › ${c.area}`); continue; }
-      if (now - m.newest < 30 * DAY || vault(c.path)) continue;
-      leftovers.push({ path: c.path, name: c.id, bytes: m.bytes, mode: 'trash', kind: AREAS[c.area], detail: `${AREAS[c.area]} · ${c.name}`, date: m.newest });
+      if (vault(c.path)) continue;
+      const recent = now - m.newest < 30 * DAY ? ' · used in the last 30 days, so check that the app is gone' : '';
+      leftovers.push({ path: c.path, name: c.id, bytes: m.bytes, mode: 'trash', kind: AREAS[c.area], detail: `${AREAS[c.area]} · ${c.name}${recent}`, date: m.newest });
     }
   }
   ctx.progress('Applications', 1);

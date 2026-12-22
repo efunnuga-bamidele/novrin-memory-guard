@@ -45,7 +45,7 @@ function register({ ipcMain, shell, dialog, nativeImage, app, window, log }) {
     for (let i = 0; i < 72; i++) out[i] = Math.round(0.114 * b[i * 4] + 0.587 * b[i * 4 + 1] + 0.299 * b[i * 4 + 2]);
     return out;
   }
-  const svc = service.create({ home, trash: trash.create({ move: (p) => shell.trashItem(p), script: (args) => new Promise((res) => {
+  const svc = service.create({ home, trash: trash.create({ home, move: (p) => shell.trashItem(p), script: (args) => new Promise((res) => {
     execFile('/usr/bin/osascript', args, { timeout: 11 * 60e3 }, (e, _out, err) => res({ error: e ? String(err || e.message) : null })); }) }), confirm, send, log, thumb, acts,
     openApps: async () => { const p = await processes({ run }); return p && p.names; }, synced: () => cloud.synced(run, home), actDeps: { run, admin, shell, dialog, window, log } });
   const plain = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});

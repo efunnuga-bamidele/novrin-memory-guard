@@ -221,7 +221,7 @@ test('icloud: the setting or the mark on the folder is enough; neither means not
 test('trash: only a refused app goes to Finder, by argument, and it counts as gone only when it is', async () => {
   const { create } = require('../src/care/trash');
   const go = async (p, { refuse = true, error = null, moved = false } = {}) => { const ran = []; let why = null;
-    try { await create({ move: async () => { if (refuse) throw new Error('no'); }, script: async (a) => { ran.push(a); return { error }; }, isGone: () => moved && ran.length > 0 })(p); } catch (e) { why = e.why || 'raw'; }
+    try { await create({ home: H, move: async () => { if (refuse) throw new Error('no'); }, script: async (a) => { ran.push(a); return { error }; }, isGone: () => moved && ran.length > 0 })(p); } catch (e) { why = e.why || 'raw'; }
     return { ran, why }; };
   const A = '/Applications/A "x".app';
   assert.deepEqual(await go(A, { refuse: false }), { ran: [], why: null });
@@ -229,7 +229,8 @@ test('trash: only a refused app goes to Finder, by argument, and it counts as go
   assert.match((await go(A, { error: 'User canceled. (-128)' })).why, /cancelled/);
   assert.match((await go(A, { error: 'Not authorized (-1743)' })).why, /Automation/);
   assert.match((await go(A)).why, /did not allow/, 'Finder said nothing, but the app is still there');
-  for (const p of [`${H}/Downloads/a`, '/Applications/A.app/Contents/B.app', '/System/Applications/Mail.app']) assert.deepEqual(await go(p), { ran: [], why: 'raw' });
+  assert.equal((await go(`${H}/Library/Containers/com.foo`, { moved: true })).why, null);
+  for (const p of [`${H}/Downloads/a`, `${H}/Library/Containers/com.foo/Data`, `${H}/Library/Preferences/a.plist`, '/Users/y/Library/Containers/com.foo', '/Applications/A.app/Contents/B.app', '/System/Applications/Mail.app']) assert.deepEqual(await go(p), { ran: [], why: 'raw' });
 });
 
 test('service: unknown sections and inherited names are not actions', async (t) => {
