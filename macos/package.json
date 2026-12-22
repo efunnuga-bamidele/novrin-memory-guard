@@ -27,7 +27,11 @@
       "icon": "../brand/novrin-memory-guard-icon-512.png",
       "extendInfo": {
         "LSUIElement": true,
-        "NSAppleEventsUsageDescription": "Novrin Memory Guard asks an app to quit when you choose Quit."
+        "NSAppleEventsUsageDescription": "Novrin Memory Guard asks an app to quit when you choose Quit.",
+        "NSDesktopFolderUsageDescription": "Memory Guard looks here for large files, duplicates and old files when you start a scan. Nothing is removed without asking you.",
+        "NSDocumentsFolderUsageDescription": "Memory Guard looks here for large files, duplicates and old files when you start a scan. Nothing is removed without asking you.",
+        "NSDownloadsFolderUsageDescription": "Memory Guard looks here for large files, duplicates and old files when you start a scan. Nothing is removed without asking you.",
+        "NSRemovableVolumesUsageDescription": "Memory Guard looks here for large files, duplicates and old files when you start a scan. Nothing is removed without asking you."
       }
     },
     "dmg": {

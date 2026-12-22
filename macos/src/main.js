@@ -1,7 +1,7 @@
 'use strict';
 // Novrin Memory Guard for Mac: the menu-bar app. Reads memory every 60 s (a snapshot in the log),
 // warns, and quits an app only when the person confirms it. Never touches other users' or system processes.
-const { app, Tray, BrowserWindow, Menu, Notification, ipcMain, dialog, nativeImage, shell } = require('electron');
+const { app, Tray, BrowserWindow, Menu, Notification, ipcMain, dialog, nativeImage, shell, screen } = require('electron');
 const { execFile } = require('child_process');
 const os = require('os');
 const path = require('path');
@@ -9,6 +9,7 @@ const core = require('./core');
 const apps = require('./apps');
 const ui = require('./ui/ui');
 const care = require('./care/host');
+const monitor = require('./monitor');
 
 const DIR = path.join(os.homedir(), 'Library', 'Application Support', 'Novrin Memory Guard');
 const UID = process.getuid();
@@ -16,6 +17,7 @@ const run = (cmd, args, timeout = 10000) => new Promise((res) => execFile(cmd, a
 const bundleId = apps.bundleIds();
 const PS_ARGS = ['-axo', 'pid=,ppid=,uid=,rss=,lstart=,comm='];
 
+let popover, popTimer, pending = null;
 let tray, win, samples = [], watch = {}, last = null;
 
 async function status() {
@@ -48,7 +50,7 @@ async function tick() {
     // Growing-app and budget warnings can be muted for that app from the notification.
     const mutable = w.group && w.kind !== 'low';
     const n = new Notification({ title: w.title, body: w.body, actions: mutable ? [{ type: 'button', text: `Mute ${w.group.name}` }] : [] });
-    n.on('click', show);
+    n.on('click', () => show('memory'));
     if (mutable) n.on('action', () => mute(w.group));
     n.show();
   }
@@ -83,16 +85,53 @@ function icon(dot) {
   return img;
 }
 
-function show() {
-  if (win && !win.isDestroyed()) { win.show(); win.focus(); return; }
+/** Opens the window, at a section when one is given. */
+function show(section) {
+  const go = typeof section === 'string' ? section : null;
+  if (win && !win.isDestroyed()) { win.show(); win.focus(); if (go) win.webContents.send('care:open', go); return; }
+  pending = go;
   win = new BrowserWindow({ width: 1200, height: 740, minWidth: 940, minHeight: 620, title: 'Memory Guard', backgroundColor: '#10063a',
     titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 16 },
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.loadFile(path.join(__dirname, 'index.html'));
-  win.webContents.on('did-finish-load', () => last && win.webContents.send('status', view(last)));
+  win.webContents.on('did-finish-load', () => {
+    if (last) win.webContents.send('status', view(last));
+    if (pending) { win.webContents.send('care:open', pending); pending = null; }
+  });
 }
+
+// --- the menu-bar monitor: read every 2 s, only while it is open ----------------------------------------
+const reading = monitor.create({ run, home: os.homedir() });
+async function sendReading() {
+  const r = await reading();
+  if (popover && !popover.isDestroyed()) {
+    popover.webContents.send('monitor', { ...r, memory: last && last.memory, level: last && last.level,
+      groups: last && last.groups.slice(0, 3).map((g) => ({ name: g.name, bytes: g.bytes })) });
+  }
+}
+function hidePopover() { clearInterval(popTimer); popTimer = null; if (popover && !popover.isDestroyed()) popover.hide(); }
+function togglePopover() {
+  if (popTimer) { hidePopover(); return; }
+  if (!popover || popover.isDestroyed()) {
+    popover = new BrowserWindow({ width: 320, height: 520, show: false, frame: false, resizable: false, movable: false, minimizable: false,
+      maximizable: false, fullscreenable: false, alwaysOnTop: true, skipTaskbar: true, backgroundColor: '#10063a',
+      webPreferences: { preload: path.join(__dirname, 'popover-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    popover.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    popover.webContents.on('will-navigate', (e) => e.preventDefault());
+    popover.webContents.on('did-finish-load', sendReading);
+    popover.on('blur', hidePopover);
+    popover.loadFile(path.join(__dirname, 'popover.html'));
+  }
+  const b = tray.getBounds(), area = screen.getDisplayNearestPoint({ x: b.x, y: b.y }).workArea;
+  popover.setPosition(Math.min(Math.max(Math.round(b.x + b.width / 2 - 160), area.x + 8), area.x + area.width - 328), Math.round(b.y + b.height + 4));
+  popover.show(); popover.focus();
+  tick(); sendReading(); setTimeout(sendReading, 700); // the second read gives the first rates
+  popTimer = setInterval(sendReading, 2000);
+}
+ipcMain.on('monitor:open', (_e, id) => { hidePopover(); show(id); });
+ipcMain.on('monitor:close', hidePopover);
 
 ipcMain.handle('quit-app', (_e, id) => quit(id));
 ipcMain.handle('refresh', async () => { await tick(); return true; });
@@ -107,12 +146,15 @@ care.register({ ipcMain, shell, dialog, nativeImage, app, window: () => (win && 
 
 app.on('window-all-closed', () => {}); // stays in the menu bar
 if (!app.requestSingleInstanceLock()) app.quit();
-app.on('second-instance', show);
+app.on('second-instance', () => show());
 app.whenReady().then(() => {
   if (app.dock) app.dock.hide();
   tray = new Tray(icon(false));
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Memory Guard', click: show }, { type: 'separator' },
-    { label: 'Quit Memory Guard', click: () => app.quit() }]));
+  tray.on('click', togglePopover);
+  tray.on('right-click', () => tray.popUpContextMenu(Menu.buildFromTemplate([{ label: 'Open Memory Guard', click: () => show() },
+    { type: 'separator' }, { label: 'Quit Memory Guard', click: () => app.quit() }])));
+  // The window needs an Edit menu for copy and paste to work in its search field.
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]));
   core.action(DIR, 'start', 'Memory Guard started.');
   tick();
   setInterval(tick, 60e3);

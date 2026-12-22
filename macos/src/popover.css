@@ -1,0 +1,16 @@
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{font:13px -apple-system,system-ui,sans-serif;color:#fff;padding:16px;display:flex;flex-direction:column;gap:12px;overflow:hidden;background:radial-gradient(120% 70% at 20% 0,#8a2bc0,transparent 70%),linear-gradient(160deg,#4a149a,#10063a)}
+header b{display:block;font-size:17px;font-weight:600}header span{color:rgba(255,255,255,.7)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+section{position:relative;padding:12px;border-radius:14px;border:1px solid rgba(255,255,255,.13);background:linear-gradient(150deg,rgba(255,255,255,.14),rgba(255,255,255,.05));min-height:88px;animation:in .45s cubic-bezier(.2,1.1,.35,1) both}
+section:nth-child(2){animation-delay:.05s}section:nth-child(3){animation-delay:.1s}section:nth-child(4){animation-delay:.15s}section:nth-child(5){animation-delay:.2s}
+@keyframes in{from{opacity:0;transform:translateY(16px) scale(.96)}to{opacity:1;transform:none}}
+h2{font-size:12px;font-weight:500;margin:0 0 10px;color:rgba(255,255,255,.75)}section>b{font-size:21px;font-weight:600;font-variant-numeric:tabular-nums}section p{margin:3px 0 0;font-size:11px;color:rgba(255,255,255,.65)}
+svg{position:absolute;right:10px;top:12px;width:42px;transform:rotate(-90deg)}circle{fill:none;stroke:rgba(255,255,255,.18);stroke-width:7}
+.v{stroke:#ff9df2;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset .9s cubic-bezier(.2,.9,.3,1),stroke .4s}
+#cpu .v{stroke:#ffd67a}#disk .v{stroke:#9fdcff}#batt .v{stroke:#b6ff9a}.warn .v{stroke:#ffb020!important}
+.wide{grid-column:span 2;min-height:0}.wide div{display:flex;gap:28px}.wide h2{margin-bottom:5px}.wide b{font-variant-numeric:tabular-nums}
+h3{margin:2px 0 -4px;font-size:12px;font-weight:500;color:rgba(255,255,255,.75)}#top{flex:1}
+.app{display:flex;justify-content:space-between;padding:6px 2px;border-bottom:1px solid rgba(255,255,255,.09)}.app span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.app em{font-style:normal;font-weight:600;color:rgba(255,255,255,.8)}
+footer{display:flex;gap:10px}button{flex:1;height:36px;border-radius:11px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.12);color:#fff;font:600 13px -apple-system,system-ui;transition:transform .2s,background-color .15s}button:hover{background:rgba(255,255,255,.22)}button:active{transform:scale(.96)}.main{flex:2;background:linear-gradient(#cf5be8,#8a22b4)}button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
