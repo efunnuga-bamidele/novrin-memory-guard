@@ -58,7 +58,18 @@ import SwiftUI
                 await (receiver as? AppUpdateReceiver)?.receive(AppUpdateReport(updates: [.init(name: "Kestrel", appID: "7", from: "8.0", to: "8.1.2", source: .app), .init(name: "Northwind", appID: "6", from: "7.4", to: "8.0", source: .store),
                     .init(name: "Field Recorder", appID: nil, from: "2.1", to: "2.2", source: .homebrew(command: "brew upgrade --cask field-recorder"))], checked: 31, unchecked: 18))
                 return .done(nil)
-            }]]))
+            }], .performance: [
+                "openLoginItems": { _, _ in .done("Would open Login Items") },
+                "runTask": { id, _ in
+                    try? await Task.sleep(for: .seconds(id as? String == "spotlight" ? 3600 : 1))
+                    return id as? String == "memory" ? .declined : id as? String == "snapshots" ? .failed("macOS reported a problem, so this may not have finished.") : .done(nil)
+                }, "setAgent": { change, _ in
+                    guard let change = change as? AgentSwitch else { return .declined }
+                    try? await Task.sleep(for: .seconds(change.label.hasSuffix("1") ? 3600 : 1))
+                    if change.label.hasSuffix("2") { return .failed("macOS did not say whether that worked. Scan again.") }
+                    await link.model?.agentReported(change.label, AgentState(isDisabled: !change.isOn, isLoaded: change.isOn))
+                    return .done(nil)
+                }]]))
             link.model = model
             memory = try GalleryMemory.model(home, scene.rawValue) { link.model?.say($0) }
         }
@@ -76,6 +87,9 @@ import SwiftUI
             switch scene {
             case .review where id == .apps: if let r = model.here.result { (model.pages[.apps] as? AppsPage)?.desk.open(.uninstall, r); model.here.ticked = Set(AppsRules.entries(r).dropFirst(1).prefix(1).flatMap(\.all).map(\.id)) }
             case .updates: if let r = model.here.result { await (model.pages[.apps] as? AppsPage)?.desk.check(r, model) }
+            case .removing where id == .performance:
+                for task in UpkeepTask.all.prefix(5) + UpkeepTask.all.suffix(1) where task.id != "dns" { Task { await model.run(task) } }
+                for item in model.here.result!.items().prefix(4).dropFirst() { if let meta = item.meta as? BackgroundItem { Task { await model.turn(item.name, meta, on: meta.isDisabled == true) } } }
             case .review: model.review(id == .smart ? .cleanup : id)
             case .reviewremoving: model.review(id == .smart ? .cleanup : id); model.here.ticked.formUnion(all); await model.remove(Array(model.here.ticked), in: model.current)
             case .removing: if id != .smart { model.here.ticked.formUnion(all) }; await model.remove(model.chosen(id), in: id)
@@ -124,7 +138,13 @@ import SwiftUI
                     try group("Firefox", "Firefox") { [try put("Library/Application Support/Firefox/Profiles/a/cookies.sqlite", "Cookies", 6.1, .delete, kind: .cookies, quit: "firefox"), try put("Library/Application Support/Firefox/Profiles/a/places.sqlite", "Browsing history", 31, .delete, kind: "history", blocked: "Kept with your bookmarks, so it cannot be removed here.")] },
                 ], limits: limits, data: data)
             case .performance:
-                return ScanFindings(groups: [try group("agents", "Background items") { try names.prefix(5).enumerated().map { try put("Library/LaunchAgents/\($0).plist", $1, 0.01, blocked: "") } }], limits: limits, data: PerformanceData(tasks: [], uptimeDays: 12))
+                let many = scene == .failures, own = many ? 30 : scene == .removing ? 4 : 9
+                return ScanFindings(groups: [try group("agents", "Background items") { try (0..<own + (many ? 60 : 4)).map { n in
+                    let isSystem = n >= own, label = isSystem ? "com.example.daemon.\(n)" : "com.example.agent.\(n)", off: Bool? = n == 6 ? nil : n % 4 == 2
+                    let name = n == 5 ? "com.example.a-very-long-label.for-a-helper.that-keeps-a-folder-in-step.with-another-one.updater" : names[n % names.count]
+                    return try put("Library/LaunchAgents/\(n).plist", name, 0.01, blocked: "", meta: BackgroundItem(label: label, isDisabled: off, isLoaded: off.map { !$0 && n != 3 }, program: "/Applications/\(name).app/Contents/MacOS/helper",
+                        isMissing: n == 4, isSystem: isSystem, locked: isSystem ? nil : n == 6 ? "Not known" : n == 7 ? "Part of Novrin" : n == 8 ? "Linked from elsewhere" : nil))
+                } }], limits: limits, data: PerformanceData(tasks: UpkeepTask.all, uptimeDays: 12))
             case .apps:
                 let names = ["Atelier", "The Remarkably Long Named Companion for Field Recordings and Interviews, Professional Edition"] + names.dropFirst() + (1...60).map { "Utility \($0)" }
                 return ScanFindings(groups: [

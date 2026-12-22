@@ -42,7 +42,8 @@ import SwiftUI
         let (progress, report) = AsyncStream.makeStream(of: CareProgress.self) // keeps their order
         let service = LiveCare(launch: launch).service(
             confirm: { [weak self] in await self?.confirm($0) ?? false }, progress: { report.yield($0) },
-            log: { what, bytes in Task { await watcher.logCare(what, freed: bytes) } })
+            log: { what, bytes in Task { await watcher.logCare(what, freed: bytes) } },
+            onAgentState: { [weak self] label, state in await self?.care.agentReported(label, state) })
         care = CareModel(service: service, pace: { Self.pace(smart: $0, isCalm: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) })
         jobs.append(Task { [weak self] in for await p in progress { self?.care.progress(p) } })
     }
