@@ -140,7 +140,8 @@ async function scan(ctx, { apps = ['/Applications', '/Applications/Utilities', '
   const owned = (folder) => {
     if (/^com\.apple\./i.test(folder)) return { detail: 'macOS cache' };
     if (app.open(folder)) return { detail: 'Open now: quit it first for a full clean' };
-    return { select: !!running };
+    const name = app.name(folder);
+    return { select: !!running, ...(name === folder ? {} : { quit: name }) }; // asked again when it is removed
   };
 
   for (const c of read.list(caches, at('Library/Caches'), 'The app caches folder')) {
@@ -171,7 +172,7 @@ async function scan(ctx, { apps = ['/Applications', '/Applications/Utilities', '
     const open = !!running && running.names.has(p.browser.toLowerCase());
     for (const c of read.list(browser, p.dir, `The ${p.label} profile`)) {
       if (policy.CACHE_DIRS.includes(c.name)) {
-        add(browser, c, 'Some browser caches', { name: `${p.label}: ${CACHE_NAMES[c.name] || c.name}`, select: !!running && !open,
+        add(browser, c, 'Some browser caches', { name: `${p.label}: ${CACHE_NAMES[c.name] || c.name}`, select: !!running && !open, ...(open ? {} : { quit: p.browser }),
           ...(open ? { detail: 'Open now: quit it first for a full clean' } : {}) });
       }
     }

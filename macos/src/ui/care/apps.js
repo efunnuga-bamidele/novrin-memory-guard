@@ -43,7 +43,7 @@
     card('Leftovers', left.length ? `${R.plural(left.length, 'item')} from deleted apps, ${R.human(R.bytes(left))}`
       : result.limits && result.limits.length ? 'None found in the areas that could be checked' : 'None found', left.length && 'Review', () => api.review(['leftovers']));
     const u = v.out;
-    card('Updates', v.busy ? 'Checking…' : u ? (u.updates.length ? `${R.plural(u.updates.length, 'app')} can be updated` : 'No newer versions found') : 'Asks each app’s update address, the App Store and Homebrew',
+    card('Updates', v.busy ? 'Checking…' : u ? (u.updates.length ? `${R.plural(u.updates.length, 'app')} can be updated` : u.checked ? 'No newer versions found' : 'None of your apps could be checked') : 'Asks each app’s update address, the App Store and Homebrew',
       v.busy || u ? 'Show' : 'Check for updates', v.busy || u ? go('updates') : () => check(api));
     host.append(cards);
   }

@@ -68,6 +68,8 @@ test('cleanup: caches carry their app\'s name; macOS caches are named as such an
   assert.equal(by('Caches/Google').name, 'Google');
   assert.equal(by('com.apple.Music').detail, 'macOS cache'); assert.equal(by('com.apple.Music').selected, false);
   assert.ok(caches.filter((i) => i !== by('com.apple.Music')).every((i) => i.selected));
+  // A ticked cache whose app is known names it, so the removal asks again whether it is open.
+  assert.equal(by('com.tinyspeck.slackmacgap').quit, 'Slack'); assert.equal(by('Caches/one').quit, 'Nice Notes');
 });
 
 test('cleanup: nothing in dev, mail or trash is ticked, nor a fresh log', async (t) => {

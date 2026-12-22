@@ -9,15 +9,14 @@ const walk = require('../walk');
 /** Folders that macOS or an app shows as one document. What is inside them is not a personal file. */
 const PACKAGE = new RegExp(`\\.(${['app', 'xcodeproj', 'xcworkspace', 'xcarchive', 'xcassets', 'playground', 'dSYM', 'bundle', 'framework', 'plugin', 'kext',
   'rtfd', 'pages', 'key', 'numbers', 'logicx', 'band', 'scptd', 'screenflow', 'lrdata', 'lrlibrary', 'utm', 'pvm', 'vmwarevm'].join('|')})$`, 'i');
-/** Folders in the home folder that a cloud service keeps in step: removing a file there removes it everywhere. */
-const CLOUD = /^(Dropbox|Google Drive|OneDrive|MEGA|Nextcloud|ownCloud|pCloud Drive|Creative Cloud Files|iCloud Drive)( ?[-(].*)?$|^Box( Sync)?$/i;
+const { CLOUD } = policy;
 const EDGE = 64 * 1024;
 
 const has = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
 const isProject = (dir) => has(path.join(dir, '.git'));
 const isPackage = (name) => PACKAGE.test(name) || policy.LIBRARY_PACKAGE.test(name);
 /** A folder whose contents are never looked at. */
-const closed = (dir, name) => name.startsWith('.') || name === 'node_modules' || isPackage(name) || isProject(dir);
+const closed = (dir, name) => name.startsWith('.') || name === 'node_modules' || isPackage(name) || CLOUD.test(name) || isProject(dir);
 
 const born = (st) => (st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs);
 const record = (p, st) => ({ path: p, name: path.basename(p), size: st.size, bytes: walk.used(st), ino: st.ino, dev: st.dev,

@@ -18,7 +18,7 @@ function temp(t) {
   const put = (rel, n = 10) => { const p = path.join(home, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, Buffer.alloc(n, 1)); return p; };
   return { home, put };
 }
-const scan = (home) => lens.scan({ home, progress: () => {} });
+const scan = (home) => lens.scan({ home, progress: () => {}, run: async () => null });
 const sums = (n) => { if (!n.dir) return; assert.equal(n.bytes, n.rest + n.children.reduce((s, c) => s + c.bytes, 0), n.path); n.children.forEach(sums); };
 const find = (n, name) => n.name === name ? n : n.children.map((c) => find(c, name)).find(Boolean);
 
@@ -41,6 +41,15 @@ test('scan: only what the policy allows can be ticked, and nothing is preselecte
   for (const i of items) { assert.equal(i.selected, false); assert.equal(i.mode, 'trash'); if (i.blocked == null) assert.equal(policy.check(i.path, 'trash', home), null, i.path); else assert.ok(i.blocked); }
   for (const p of ['Downloads/a.dmg', 'Pictures/Trip', 'Pictures/Trip/1.jpg']) assert.equal(at(p).blocked, undefined, p);
   for (const p of ['Downloads', 'Library', 'Library/Keychains', '.ssh', 'Pictures/Old', 'Pictures/Old/My.photoslibrary']) assert.ok(at(p).blocked, p);
+});
+
+test('scan: app data, browser profiles, installed apps and folders holding a cloud folder cannot be ticked', async (t) => {
+  const { home, put } = temp(t);
+  for (const p of ['Library/Application Support/Google/Chrome/Default/Login Data', 'Library/Application Support/Foo/a', 'Applications/Foo.app/Contents/a', 'Work/Dropbox/a', 'Work2/a']) put(p, 2 * MB);
+  const items = (await scan(home)).groups[0].items, at = (rel) => items.find((i) => i.path === path.join(home, rel));
+  for (const i of items) if (i.path.includes('/Library/')) assert.ok(i.blocked, i.path);
+  for (const p of ['Applications/Foo.app', 'Work', 'Work/Dropbox']) assert.ok(at(p).blocked, p);
+  assert.equal(at('Work2').blocked, undefined);
 });
 
 test('scan: a folder that cannot be read is flagged and named, never shown as empty', async (t) => {

@@ -6,6 +6,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const service = require('./service');
 const { processes } = require('./scan/cleanup');
+const cloud = require('./cloud');
 
 const PRIVACY = { disk: 'Privacy_AllFiles', camera: 'Privacy_Camera', microphone: 'Privacy_Microphone', screen: 'Privacy_ScreenCapture',
   accessibility: 'Privacy_Accessibility', location: 'Privacy_LocationServices', automation: 'Privacy_Automation' };
@@ -44,7 +45,7 @@ function register({ ipcMain, shell, dialog, nativeImage, app, window, log }) {
     return out;
   }
   const svc = service.create({ home, trash: (p) => shell.trashItem(p), confirm, send, log, thumb, acts,
-    openApps: async () => { const p = await processes({ run }); return p && p.names; }, actDeps: { run, admin, shell, dialog, window, log } });
+    openApps: async () => { const p = await processes({ run }); return p && p.names; }, synced: () => cloud.synced(run, home), actDeps: { run, admin, shell, dialog, window, log } });
   const plain = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
   ipcMain.handle('care:scan', (_e, section, opts) => svc.scan(String(section), plain(opts)));
   ipcMain.handle('care:cancel', (_e, section) => svc.cancel(String(section)));

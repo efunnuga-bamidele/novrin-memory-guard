@@ -62,7 +62,7 @@ async function installed(run, folders) {
   const unread = [];
   const apps = await pool(found, 8, async (c) => {
     const name = c.name.replace(/\.app$/i, ''), file = infoOf(c.path);
-    if (!file) { unread.push(name); return null; }
+    if (!file) { unread.push(name); unsure = true; return null; }
     const info = await readPlist(run, file, KEYS), id = info && text(info.CFBundleIdentifier);
     if (!id || !ID_RE.test(id)) { unread.push(name); unsure = true; return null; }
     return { id, name, names: [...new Set([name, text(info.CFBundleName)].filter(Boolean).map((n) => n.toLowerCase()))],
@@ -162,7 +162,7 @@ async function scan(ctx, { folders = defaultFolders(ctx.home) } = {}) {
       kind: 'App', detail: app.version ? `Version ${app.version}` : undefined }, busy || policy.check(app.path, 'trash', home));
     let dataBytes = 0;
     for (const e of data.get(app.id) || []) {
-      if (policy.check(e.path, 'trash', home)) continue;
+      if (policy.check(e.path, 'trash', home)) { if (policy.VAULT.test(bare(e.name))) limits.add(`When you uninstall ${app.name}, some of its data stays in your Library, because it can hold bookmarks or passwords.`); continue; }
       dataBytes += add({ path: e.path, name: e.name, bytes: size(e.path, () => noAccess(`Part of Library › ${e.area}`)), kind: 'App data', detail: `${app.name}: ${AREAS[e.area].toLowerCase()}` }, busy || twin);
     }
     list.push({ id: app.id, name: app.name, version: app.version, path: app.path, bytes, dataBytes, running: !!running, lastUsed: opened[i] });

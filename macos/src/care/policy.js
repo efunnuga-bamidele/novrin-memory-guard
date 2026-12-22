@@ -21,10 +21,12 @@ const HOME_FOLDERS = ['Applications', 'Desktop', 'Documents', 'Downloads', 'Libr
 const MAIL_COPIES = 'Library/Containers/com.apple.mail/Data/Library/Mail Downloads';
 const LIBRARY_PACKAGE = /\.(photoslibrary|musiclibrary|tvlibrary|aplibrary|migratedphotolibrary|imovielibrary|fcpbundle|sparsebundle)$/i;
 const OWN = /novrin.?memory.?guard|org\.novrin\.memoryguard/i;
-const NEVER_APP_DATA = /^(com\.apple\.|group\.com\.apple\.|\.GlobalPreferences|AddressBook$|MobileSync$|CloudDocs$|Knowledge$|CallHistory|com\.apple|Apple$|Keychains$)/i;
+const NEVER_APP_DATA = /^((groups?\.)?com\.apple(\.|$)|ByHost$|\.GlobalPreferences|AddressBook$|MobileSync$|CloudDocs$|Knowledge$|CallHistory|com\.apple|Apple$|Keychains$)/i;
+/** Folders that hold browser profiles (bookmarks, saved passwords) or a password manager's vault. */
+const VAULT = /^(Google|Firefox|Mozilla|BraveSoftware|Microsoft Edge.*|Chromium|Vivaldi|Arc|Opera.*|com\.operasoftware\..*|Orion|Zen|LibreWolf|Waterfox|Tor ?Browser.*|Thunderbird)$|1password|agilebits|bitwarden|keepass|lastpass|dashlane|enpass|proton.?pass|strongbox|duckduckgo|kagi/i;
 
-/** Folders at the top of the home folder that a cloud service keeps in step: removing there removes everywhere. */
-const CLOUD = /^(Dropbox|OneDrive|Google Drive|GoogleDrive|Box|Box Sync|iCloud Drive|pCloud Drive|MEGA|Nextcloud|ownCloud|Creative Cloud Files)( |-|\(|$)/i;
+/** Folders that a cloud service keeps in step: removing there removes everywhere. */
+const CLOUD = /^(Dropbox|OneDrive|Google ?Drive|iCloud Drive|pCloud ?Drive|MEGA|MEGAsync|Nextcloud|ownCloud|Creative Cloud Files|Synology ?Drive|Proton ?Drive|Tresorit|Seafile)( ?[-(].*)?$|^(Box|Box Sync|Sync)$/i;
 const NO = 'Memory Guard never removes this.';
 const below = (rel, root) => (rel.startsWith(`${root}/`) ? rel.slice(root.length + 1) : null);
 
@@ -57,13 +59,16 @@ function trashable(rel) {
   if (below(rel, MAIL_COPIES)) return true;
   const parts = rel.split('/');
   if (parts[0] === 'Library') {
-    return APP_DATA.some((r) => { const rest = below(rel, r); return !!rest && !rest.includes('/') && !NEVER_APP_DATA.test(rest); });
+    return APP_DATA.some((r) => { const rest = below(rel, r); if (!rest || rest.includes('/')) return false;
+      const name = rest.replace(/^[A-Z0-9]{10}\./, ''); // a team id in front must not hide whose it is
+      return !NEVER_APP_DATA.test(name) && (/^Library\/(Caches|Logs)$/.test(r) || !VAULT.test(name)); });
   }
+  if (/^library$/i.test(parts[0])) return false; // the same folder on a disk that ignores case
   if (parts.some((p) => p.startsWith('.'))) return false;
   if (parts.some((p) => LIBRARY_PACKAGE.test(p))) return false;
-  if (CLOUD.test(parts[0])) return false;
+  if (parts.some((p, i) => CLOUD.test(p) && (i < parts.length - 1 || !i || !path.extname(p)))) return false;
   if (parts[0] === 'Applications') return parts.length <= 3 && /\.app$/i.test(rel) && !parts.slice(0, -1).some((p) => /\.app$/i.test(p));
-  return !(parts.length === 1 && HOME_FOLDERS.includes(parts[0]));
+  return !(parts.length === 1 && HOME_FOLDERS.some((f) => f.toLowerCase() === parts[0].toLowerCase()));
 }
 
 /** null when `p` may be removed with `mode` ('trash' | 'delete'); else the reason it may not. `home` is canonical. */
@@ -81,4 +86,4 @@ function check(p, mode, home) {
   return NO;
 }
 
-module.exports = { check, CHROMIUM, CHROMIUM_FILES, CACHE_DIRS, FIREFOX_FILES, SAFARI_FILES, MAIL_COPIES, LIBRARY_PACKAGE };
+module.exports = { check, CHROMIUM, CHROMIUM_FILES, CACHE_DIRS, FIREFOX_FILES, SAFARI_FILES, MAIL_COPIES, LIBRARY_PACKAGE, CLOUD, VAULT };

@@ -14,7 +14,7 @@ function inside(dir, st, unreadable) {
   let last = touched(st), keep = isProject(dir) || path.basename(dir) === 'node_modules';
   walk.walk(dir, (p, s, d) => {
     if (keep) return false;
-    if (d.name === '.git' || (s.isDirectory() && policy.LIBRARY_PACKAGE.test(d.name))) keep = true;
+    if (d.name === '.git' || (s.isDirectory() && (policy.LIBRARY_PACKAGE.test(d.name) || policy.CLOUD.test(d.name)))) keep = true;
     last = Math.max(last, touched(s));
     return !keep;
   }, (p, e) => { keep = true; unreadable(p, e); });

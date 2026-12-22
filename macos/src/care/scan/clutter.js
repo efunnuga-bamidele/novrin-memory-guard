@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const walk = require('../walk');
+const cloud = require('../cloud');
 const files = require('../clutter/files');
 const duplicates = require('../clutter/duplicates');
 const similar = require('../clutter/similar');
@@ -54,7 +55,12 @@ async function scan(ctx) {
   const part = (from, to, say) => (text, f) => ctx.progress(say + text, from + (to - from) * Math.min(1, f));
   const min = smart ? COPY_SMART : COPY;
 
-  const where = roots(home, smart, unreadable, limits);
+  const icloud = await cloud.synced(ctx.run, home);
+  const where = roots(home, smart, unreadable, limits).filter((p) => {
+    if (!icloud.includes(p)) return true;
+    limits.push(`${path.basename(p)} was not searched, because iCloud keeps it in step: removing a file there removes it from your other devices.`);
+    return false;
+  });
   const found = files.collect(where, { home, unreadable, progress: part(0, 0.3, 'Searching '),
     wanted: (name, size, bytes) => size >= min || (!smart && (bytes >= LARGE || similar.wanted(name, size))) });
   let sets = duplicates.find(found.filter((r) => r.size >= min), { home, read, progress: part(0.3, smart ? 0.9 : 0.6, 'Comparing ') });

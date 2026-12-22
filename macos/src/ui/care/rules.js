@@ -49,6 +49,8 @@
     }) };
   }
   const place = (p) => { const parts = String(p || '').split('/').filter(Boolean); return (parts[0] === 'Users' ? parts.slice(2, -1) : parts.slice(0, -1)).join(' › ') || (p ? 'Home' : ''); };
-  const api = { human, plural, itemsOf, tickable, bytes, defaults, tickAll, list, kinds, without, place };
+  /** Whether every scan answered in full: none failed or was stopped, and none left something out. */
+  const whole = (results) => results.every((r) => r && !r.error && !r.stopped && !(r.limits || []).length && !(r.groups || []).some((g) => g.unread));
+  const api = { whole, human, plural, itemsOf, tickable, bytes, defaults, tickAll, list, kinds, without, place };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.careRules = api;
 }(typeof window === 'undefined' ? globalThis : window));

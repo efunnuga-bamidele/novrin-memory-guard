@@ -110,6 +110,8 @@ test('apps: no leftovers at all when Spotlight is off or an installed app could 
   let out = await off.scan(); assert.deepEqual(left(out), []); assert.match(out.limits.join(), /Spotlight/);
   const bad = rig(t); bad.put('Library/Containers/org.gone.app/x'); bad.put('Applications/Odd.app/Contents/Info.plist', 'broken');
   out = await bad.scan(); assert.deepEqual(left(out), []); assert.match(out.limits.join(), /Odd/);
+  const bare = rig(t); bare.put('Library/Containers/org.gone.app/x'); bare.put('Applications/Locked.app/Contents/a');
+  out = await bare.scan(); assert.deepEqual(left(out), [], 'an app without a readable Info.plist'); assert.match(out.limits.join(), /Locked/);
   const shut = rig(t); shut.put('Library/Containers/a/x'); const dir = path.join(shut.home, 'Library/Containers');
   fs.chmodSync(dir, 0); t.after(() => fs.existsSync(dir) && fs.chmodSync(dir, 0o700));
   out = await shut.scan(); fs.chmodSync(dir, 0o700);

@@ -154,9 +154,9 @@ window.Care = (() => {
   const selected = (def, s) => (def.id === 'smart' ? smartIds(s) : [...s.ticked]);
 
   // --- scanning ----------------------------------------------------------------------------------------
-  async function scan(id) {
+  function scan(id) { const s = state(id); if (s.phase === 'scan' || s.removing) return; s.wait = run(id); }
+  async function run(id) {
     const def = defs.get(id), s = state(id);
-    if (s.phase === 'scan') return;
     const run = s.run = {}; Object.assign(s, { phase: 'scan', progress: null, error: null, result: null, ticked: new Set(), verb: null, showing: null });
     closeManager(); if (current === id) draw(); else marks();
     if (id === 'smart') { await smartScan(s, run); return; }
@@ -169,12 +169,13 @@ window.Care = (() => {
   }
   function take(id, r) {
     const s = state(id);
-    if (r.stopped || r.error) { s.phase = 'idle'; s.error = r.error ? `The scan could not finish. ${r.error}` : null; return false; }
+    if (r.stopped || r.error) { s.phase = 'idle'; s.error = r.error ? `The scan could not finish. ${r.error}` : null; s.result = null; s.ticked = new Set(); return false; }
     s.result = r; s.ticked = R.defaults(r); s.phase = 'results'; return true;
   }
   function stop(id) {
     const s = state(id); s.run = null; s.phase = 'idle';
-    for (const x of id === 'smart' ? SMART : [id]) window.care.cancel(x);
+    // Smart Care stops only the scan it started, never one the person started in a section.
+    if (id !== 'smart') window.care.cancel(id); else if (s.showing && state(s.showing).phase !== 'scan') window.care.cancel(s.showing);
     draw();
   }
   window.care.onProgress((p) => {
@@ -195,20 +196,28 @@ window.Care = (() => {
       const id = parts[i];
       Object.assign(s, { step: i, showing: id, verb: defs.get(id).verb, progress: { text: '', fraction: i / parts.length } });
       if (current === 'smart') draw();
-      const [r] = await Promise.all([window.care.scan(id, { smart: true }), new Promise((k) => setTimeout(k, calm() ? 0 : 1100))]);
+      const [r] = await Promise.all([part(id), new Promise((k) => setTimeout(k, calm() ? 0 : 1100))]);
       if (s.run !== run) return;
       s.parts[id] = r;
-      if (!r.error && !r.stopped) take(id, r);
+      if (!r.own) take(id, r);
     }
     Object.assign(s, { phase: 'results', result: { groups: [], limits: [] }, off: new Set(), showing: null });
     if (current === 'smart') draw(); else marks();
   }
+  /** One section's answer for Smart Care. A scan the person started there is waited for and used, not cut short. */
+  async function part(id) {
+    const s = state(id), own = async () => { while (s.phase === 'scan') await s.wait; return { own: true, limits: [], groups: [], ...(s.result || { stopped: true }) }; };
+    if (s.phase === 'scan') return own();
+    const r = await window.care.scan(id, { smart: true });
+    return s.phase === 'scan' ? own() : r;
+  }
   const smartPart = (id) => { const s = state(id), def = defs.get(id); return s.result && def.smart ? def.smart(s.result, s.ticked) : null; };
   const smartIds = (s) => SMART.filter((id) => !s.off.has(id)).flatMap((id) => { const x = smartPart(id); return x ? x.ids : []; });
   function smartResults(p, s) {
-    const n = smartIds(s).length;
+    const n = smartIds(s).length, whole = R.whole(Object.values(s.parts || {}));
     const head = el('header', 'head');
-    head.append(el('h1', null, n ? 'Here is what can be tidied up' : 'Your Mac looks tidy'), el('p', null, n ? 'Clean removes only the ticked areas, after you confirm.' : 'Review any area for more you can remove yourself.'));
+    head.append(el('h1', null, n ? 'Here is what can be tidied up' : whole ? 'Your Mac looks tidy' : 'Not everything could be checked'),
+      el('p', null, `${n ? 'Clean removes only the ticked areas, after you confirm.' : 'Review any area for more you can remove yourself.'}${n && !whole ? ' Some areas could not be fully checked.' : ''}`));
     const g = el('div', 'cards smart');
     SMART.filter((id) => defs.has(id)).forEach((id, i) => {
       const x = smartPart(id), failed = s.parts && s.parts[id] && s.parts[id].error;
@@ -232,10 +241,11 @@ window.Care = (() => {
     const out = await window.care.remove(ids);
     s.removing = false;
     if (!out.ok) { if (out.error) toast(out.error); if (manager) drawFooter(); else if (current === id) goButton(defs.get(id), s); return out; }
-    const trashed = [...S.values()].flatMap((x) => R.itemsOf(x.result)).some((i) => out.removed.includes(i.id) && i.mode === 'trash');
+    const went = new Set(out.removed);
+    const trashed = [...S.values()].flatMap((x) => R.itemsOf(x.result)).some((i) => went.has(i.id) && i.mode === 'trash');
     for (const [, x] of S) if (x.result) { x.result = R.without(x.result, out.removed); for (const r of out.removed) x.ticked.delete(r); }
     s.done = { ...out, trashed };
-    closeManager(); s.phase = out.removed.length ? 'done' : 'results';
+    closeManager(); s.phase = out.removed.length ? 'done' : s.result ? 'results' : 'idle';
     if (!out.removed.length && out.failed.length) toast(`${out.failed[0].name}: ${out.failed[0].why}`);
     if (current === id) draw(); else marks();
     return out;
@@ -304,7 +314,7 @@ window.Care = (() => {
   byId('find').oninput = (e) => { manager.query = e.target.value; manager.shown = 200; drawManager(); };
   byId('sort').onchange = (e) => { manager.sort = e.target.value; drawManager(); };
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && manager) closeManager(); });
-  byId('again').onclick = () => { const s = state(current); s.phase = 'idle'; s.result = null; s.done = null; draw(); };
+  byId('again').onclick = () => { const s = state(current); if (s.removing) return; s.phase = 'idle'; s.result = null; s.done = null; draw(); };
 
   function toast(text) { const t = byId('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 5000); }
 

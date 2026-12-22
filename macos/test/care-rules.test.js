@@ -22,3 +22,9 @@ test('rules: after a removal a lone survivor is no longer a duplicate', () => {
 test('rules: only allowed, preselected items start ticked', () => {
   assert.deepEqual([...R.defaults({ groups: [{ id: 'g', items: [it('a', { selected: true }), it('b', { selected: true, blocked: 'x' }), it('c')] }] })], ['a']);
 });
+
+test('rules: a check is whole only when every part answered and left nothing out', () => {
+  const { whole } = require('../src/ui/care/rules'), good = { groups: [{ items: [] }], limits: [] };
+  assert.equal(whole([good, good]), true);
+  for (const bad of [{ error: 'x' }, { stopped: true }, { ...good, limits: ['x'] }, { groups: [{ items: [], unread: true }] }, undefined]) assert.equal(whole([good, bad]), false);
+});

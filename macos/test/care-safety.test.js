@@ -40,15 +40,15 @@ test('policy: the Trash never takes system folders, keychains, mail, cloud folde
   no(`${H}/Downloads/a`, 'other');
 });
 
-function rig(t, groups, { answer = true, openApps } = {}) {
+function rig(t, groups, { answer = true, openApps, synced, refuse = () => false } = {}) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mg-care-')));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const put = (rel, text = 'x') => { const p = path.join(home, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); return p; };
   const trashed = [], asked = [];
-  const svc = service.create({ home, openApps, trash: async (p) => { trashed.push(p); fs.rmSync(p, { recursive: true }); },
+  const svc = service.create({ home, openApps, synced, trash: async (p) => { if (refuse(p)) throw Object.assign(new Error('no'), { code: 'EPERM' }); trashed.push(p); fs.rmSync(p, { recursive: true }); },
     confirm: async (q) => { asked.push(q); return typeof answer === 'function' ? answer(put, home) : answer; },
-    spawn: () => { const w = new EventEmitter(); w.terminate = () => {}; w.postMessage = () => {};
-      setImmediate(() => w.emit('message', { result: { groups: groups(put, home), limits: [] } })); return w; } });
+    spawn: (section) => { const w = new EventEmitter(); w.terminate = () => {}; w.postMessage = () => {};
+      setImmediate(() => w.emit('message', { result: { groups: groups(put, home, section), limits: [] } })); return w; } });
   return { home, put, trashed, asked, svc };
 }
 const one = (items) => [{ id: 'g', title: 'G', items }];
@@ -131,6 +131,69 @@ test('service: files of an app that was opened after the scan are kept, also whe
     const out = await r.svc.remove((await r.svc.scan('protection')).groups[0].items.map((i) => i.id));
     assert.equal(out.removed.length, gone);
   }
+});
+
+test('policy: browser profiles, password managers and Apple data stay, whatever is in front of the name', () => {
+  for (const p of ['Application Support/Google', 'Application Support/Firefox', 'Application Support/BraveSoftware', 'Application Support/Microsoft Edge', 'Application Support/Arc',
+    'Group Containers/2BUA8C4S2C.com.1password', 'Containers/com.bitwarden.desktop', 'Group Containers/243LU875E5.groups.com.apple.podcasts', 'Preferences/ByHost']) no(`${H}/Library/${p}`, 'trash');
+  for (const p of ['library/keychains/a', 'LIBRARY/Mail', 'documents', 'Documents/Dropbox/a', 'Synology Drive/a', 'Proton Drive/a', 'Sync/a', 'Documents/Dropbox']) no(`${H}/${p}`, 'trash');
+  ok(`${H}/Library/Caches/Google`, 'trash'); ok(`${H}/Documents/Dropbox (1).pdf`, 'trash'); ok(`${H}/Library/Group Containers/ABCDE12345.com.foo`, 'trash');
+});
+
+test('service: when macOS refuses an app, its data stays; when the app goes, the data goes', async (t) => {
+  for (const [no, left] of [[true, 0], [false, 2]]) {
+    const r = rig(t, (put, h) => { put('Applications/Foo.app/Contents/a'); put('Library/Application Support/Foo/a');
+      return one([{ path: path.join(h, 'Library/Application Support/Foo'), name: 'data', bytes: 1, mode: 'trash', meta: { app: 'com.foo' } },
+        { path: path.join(h, 'Applications/Foo.app'), name: 'Foo', bytes: 1, mode: 'trash', meta: { app: 'com.foo' } }]); }, { refuse: (p) => no && p.endsWith('.app') });
+    await r.svc.remove((await r.svc.scan('apps')).groups[0].items.map((i) => i.id));
+    assert.equal(r.trashed.length, left);
+  }
+});
+
+test('service: nothing in a Desktop or Documents that iCloud keeps in step can go, also when that starts after the scan', async (t) => {
+  let home, on = true;
+  const mk = (put, h) => { home = h; return one([{ path: put('Desktop/a'), name: 'a', bytes: 1, mode: 'trash' }]); };
+  const synced = async () => (on ? [path.join(home, 'Desktop')] : []);
+  let r = rig(t, mk, { synced });
+  assert.match((await r.svc.scan('clutter')).groups[0].items[0].blocked, /iCloud/);
+  on = false; r = rig(t, mk, { synced });
+  const ids = (await r.svc.scan('clutter')).groups[0].items.map((i) => i.id);
+  on = true; await r.svc.remove(ids);
+  assert.deepEqual(r.trashed, []);
+});
+
+test('service: a rescan while the confirm is open cannot make it forget which files are copies', async (t) => {
+  let r, n = 0;
+  const mk = (put, h) => { const row = (x, o) => ({ path: path.join(h, 'Downloads', x), name: x, bytes: 4, mode: 'trash', ...o });
+    if (n++) return one([row('a'), row('b')]);
+    put('Downloads/a', 'same'); put('Downloads/b', 'same');
+    return [{ id: 'd', title: 'D', items: [row('a', { set: 's' }), row('b', { set: 's' })] }, { id: 'l', title: 'L', items: [row('a'), row('b')] }]; };
+  r = rig(t, mk, { answer: async () => { r.svc.scan('clutter'); await new Promise((k) => setTimeout(k, 30)); return true; } });
+  await r.svc.remove((await r.svc.scan('clutter')).groups[1].items.map((i) => i.id));
+  assert.deepEqual(r.trashed, []);
+});
+
+test('service: the last copy survives when both copies are ticked in another section', async (t) => {
+  const r = rig(t, (put, h, section) => one(['a', 'b'].map((x) => ({ path: put(`Downloads/${x}`, 'same'), name: x, bytes: 4, mode: 'trash', ...(section === 'clutter' ? { set: 's' } : {}) }))));
+  await r.svc.scan('clutter');
+  await r.svc.remove((await r.svc.scan('lens')).groups[0].items.map((i) => i.id));
+  assert.deepEqual(r.trashed, []);
+});
+
+test('service: 20,000 chosen items reach the confirm quickly', async (t) => {
+  const r = rig(t, (put, h) => { fs.mkdirSync(path.join(h, 'Downloads'));
+    return one(Array.from({ length: 20000 }, (_x, i) => { const p = path.join(h, 'Downloads', `f${i}`); fs.writeFileSync(p, ''); return { path: p, name: `f${i}`, bytes: 1, mode: 'trash' }; })); }, { answer: false });
+  const ids = (await r.svc.scan('clutter')).groups[0].items.map((i) => i.id), t0 = performance.now();
+  await r.svc.remove(ids);
+  assert.equal(r.asked.length, 1);
+  assert.ok(performance.now() - t0 < 2000, `${performance.now() - t0} ms`);
+});
+
+test('icloud: the setting or the mark on the folder is enough; neither means not synced', async () => {
+  const { synced } = require('../src/care/cloud');
+  assert.deepEqual(await synced(async (c, a) => (/defaults/.test(c) && a[2] === 'FXICloudDriveDesktop' ? '1\n' : null), H), [`${H}/Desktop`]);
+  assert.deepEqual(await synced(async (c) => (/xattr/.test(c) ? 'com.apple.icloud.desktop\n' : '0\n'), H), [`${H}/Desktop`, `${H}/Documents`]);
+  assert.deepEqual(await synced(async () => null, H), []);
 });
 
 test('service: unknown sections and inherited names are not actions', async (t) => {

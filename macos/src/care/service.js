@@ -6,6 +6,7 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const policy = require('./policy');
 const { used } = require('./walk');
+const cloud = require('./cloud');
 
 const GONE = 'It is no longer there.';
 const CHANGED = 'It changed since the scan. Scan again.';
@@ -34,21 +35,21 @@ function recheck(item, home) {
   return null;
 }
 
-/** deps: openApps() -> Promise<Set of running app names in lower case | null>, home (canonical), trash(path) -> Promise, confirm({message, detail, button}) -> Promise<bool>,
+/** deps: synced() -> Promise<[folders iCloud keeps in step]>, openApps() -> Promise<Set of running app names in lower case | null>, home (canonical), trash(path) -> Promise, confirm({message, detail, button}) -> Promise<bool>,
  * send(channel, data), log(what, bytes), thumb(path) -> Promise<Uint8Array|null>,
  * spawn(section, opts) -> Worker-like (tests), acts: { section: module }, act deps. */
-function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb = async () => null, openApps = async () => null, spawn, acts = {}, actDeps = {} }) {
+function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb = async () => null, openApps = async () => null, synced = async () => [], spawn, acts = {}, actDeps = {} }) {
   const items = new Map();   // id -> { section, ...item, identity }
   const running = new Map(); // section -> { worker, stop }
-  let counter = 0, busy = false;
+  let counter = 0, busy = false, idle = Promise.resolve(); // idle: settles when the current removal is over
   const start = spawn || ((section, opts) => new Worker(path.join(__dirname, 'worker.js'), { workerData: { section, opts, home } }));
 
-  function adopt(section, result) {
+  function adopt(section, result, icloud) {
     for (const [id, it] of items) if (it.section === section) items.delete(id);
     const groups = (result.groups || []).map((g) => ({ ...g, items: g.items.map((raw) => {
       const it = { ...raw, id: `i${++counter}`, section, bytes: raw.bytes || 0 };
       if (it.path && it.blocked == null) {
-        it.blocked = policy.check(it.path, it.mode, home);
+        it.blocked = policy.check(it.path, it.mode, home) || (it.mode === 'trash' && cloud.inside(it.path, icloud) ? cloud.WHY : null);
         if (it.blocked == null) {
           try {
             const st = fs.lstatSync(it.path);
@@ -69,20 +70,25 @@ function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb =
   function scan(section, opts = {}) {
     cancel(section);
     return new Promise((resolve) => {
-      let worker;
+      let worker, answered = false;
       const end = (value) => { if (running.get(section) === entry) running.delete(section); resolve(value); };
       const entry = { stop: () => { end({ section, stopped: true }); worker.terminate(); } };
       running.set(section, entry);
       worker = start(section, opts);
       worker.on('message', async (m) => {
         if (running.get(section) !== entry) return;
+        if (m.result) answered = true;
         if (m.progress) send('care:progress', { section, ...m.progress });
         else if (m.thumb) { const value = await thumb(m.thumb).catch(() => null); if (running.get(section) === entry) worker.postMessage({ reply: m.id, value }); }
         else if (m.error) end({ section, error: m.error });
-        else if (m.result) end(adopt(section, m.result));
+        else if (m.result) {
+          const icloud = await synced();
+          while (busy) await idle; // a removal under way must keep the items, and the sets of copies, it was confirmed for
+          if (running.get(section) === entry) end(adopt(section, m.result, icloud));
+        }
       });
       worker.on('error', (e) => end({ section, error: e.message }));
-      worker.on('exit', () => end({ section, error: 'The scan ended early.' }));
+      worker.on('exit', () => { if (!answered) end({ section, error: 'The scan ended early.' }); });
     });
   }
   function cancel(section) { const r = running.get(section); if (r) r.stop(); }
@@ -92,11 +98,20 @@ function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb =
     if (busy) return { ok: false, error: 'Something is already being removed.' };
     if (!Array.isArray(ids)) return { ok: false, error: 'Nothing is selected.' };
     // One file can be listed in several groups: each path goes, and is counted, once. Outer folders go first.
-    const byPath = new Map();
-    for (const id of new Set(ids)) { const it = items.get(id); if (it && it.path && it.blocked == null && (!byPath.has(it.path) || it.set)) byPath.set(it.path, it); }
-    const chosen = [...byPath.values()].filter((it) => ![...byPath.keys()].some((p) => it.path.startsWith(`${p}/`)));
+    const byPath = new Map(), ticked = new Map(); // path -> item; path -> the sets it was ticked in
+    for (const id of new Set(ids)) {
+      const it = items.get(id);
+      if (!it || !it.path || it.blocked != null) continue;
+      if (!byPath.has(it.path)) { byPath.set(it.path, it); ticked.set(it.path, new Set()); }
+      if (it.set) ticked.get(it.path).add(it.set);
+    }
+    /** The chosen path that takes `p` with it: itself or a folder around it. The outermost one, or null. */
+    const taker = (p) => { let hit = null; for (let q = p; ; q = path.dirname(q)) { if (byPath.has(q)) hit = q; if (q === path.dirname(q)) return hit; } };
+    // An app goes before its data, so that its data can stay when macOS refuses the app.
+    const isApp = (it) => !!(it.meta && it.meta.app) && /\.app$/i.test(it.path);
+    const chosen = [...byPath.values()].filter((it) => taker(it.path) === it.path).sort((x, y) => isApp(y) - isApp(x));
     if (!chosen.length) return { ok: false, error: 'Nothing is selected.' };
-    busy = true;
+    let over; busy = true; idle = new Promise((res) => { over = res; });
     try {
       const forGood = chosen.filter((i) => i.mode === 'delete'), toTrash = chosen.filter((i) => i.mode === 'trash');
       const sum = (l) => human(l.reduce((n, i) => n + i.bytes, 0));
@@ -105,44 +120,54 @@ function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb =
         toTrash.length && `${count(toTrash)} will move to the Trash, where you can put them back.`,
         forGood.some((i) => i.kind === 'cookies') && 'Deleting cookies signs you out of websites.'].filter(Boolean).join('\n');
       if (!(await confirm({ message: `Remove ${count(chosen)}?`, detail, button: 'Remove' }))) return { ok: false, error: null };
-      const removed = [], failed = [];
-      let bytes = 0, n = 0, gone = 0;
+      const removed = [], failed = [], kept = new Set(), icloud = await synced();
+      const plan = planned(chosen, taker, ticked);
+      let bytes = 0, n = 0, gone = 0, apps = null, asked = -Infinity;
       for (const it of chosen) {
         send('care:progress', { section: it.section, text: it.name, fraction: n++ / chosen.length });
-        let why = recheck(it, home);
-        if (!why && it.quit) { // its files are live while the app is open; asked again for each item, as late as possible
-          const open = await openApps();
-          if (!open || open.has(it.quit.toLowerCase())) why = open ? `Quit ${it.quit} first.` : `Memory Guard could not check whether ${it.quit} is open.`;
+        let why = null;
+        if (it.quit) { // its files are live while the app is open
+          if (Date.now() - asked > 500) { apps = await openApps(); asked = Date.now(); }
+          if (!apps || apps.has(it.quit.toLowerCase())) why = apps ? `Quit ${it.quit} first.` : `Memory Guard could not check whether ${it.quit} is open.`;
         }
-        if (!why) why = lastCopy(it, chosen);
+        if (!why && !isApp(it) && it.meta && kept.has(it.meta.app)) why = 'The app was not removed, so its data was kept.';
+        if (!why && it.mode === 'trash' && cloud.inside(it.path, icloud)) why = cloud.WHY;
+        if (!why) why = recheck(it, home) || lastCopy(it, plan.get(it.path));
         if (!why) {
           try {
             if (it.mode === 'delete') await fs.promises.rm(it.path, { recursive: true, force: false, maxRetries: 1 });
             else await trash(it.path);
           } catch (e) { why = /EPERM|EACCES|permission|not allowed/i.test(`${e.code} ${e.message}`) ? 'macOS did not allow it.' : 'It could not be removed.'; }
         }
-        if (why && why !== GONE) failed.push({ id: it.id, name: it.name, why });
+        if (why && why !== GONE) { failed.push({ id: it.id, name: it.name, why }); if (isApp(it)) kept.add(it.meta.app); }
         else {
           if (!why) { bytes += it.bytes; gone++; }
-          for (const [id, o] of items) if (o.path && covers(it, o)) { removed.push(id); items.delete(id); } // also where it is listed again
+          for (const id of plan.get(it.path).ids) { removed.push(id); items.delete(id); } // also where it is listed again
         }
       }
       if (gone) log(`Removed ${gone} ${gone === 1 ? 'item' : 'items'}.`, bytes);
       return { ok: true, removed, bytes, failed };
-    } finally { busy = false; }
+    } finally { busy = false; over(); }
   }
-  const covers = (outer, o) => o.path === outer.path || o.path.startsWith(`${outer.path}/`);
-  /** Why removing `it` would take the last copy of something, or null. A duplicate counts wherever its path was
-   * ticked (another group, or a folder around it); a set of similar photos only through its own list. */
-  function lastCopy(it, chosen) {
-    const sets = new Set(it.set ? [it.set] : []);
-    const same = [...items.values()].filter((o) => o.set && o.path && o.section === it.section);
-    for (const o of same) if (!/^p\d+$/.test(o.set) && covers(it, o)) sets.add(o.set);
-    for (const set of sets) {
-      if (!same.some((o) => o.set === set && !chosen.some((c) => covers(c, o)) && survives(o))) {
-        return it.set ? 'It is the last copy, so it was kept.' : 'It holds the last copy of a duplicate file, so it was kept.';
-      }
+  /** One pass over everything listed: chosen path -> { ids: what leaves the lists with it, sets: for each set of copies
+   * it takes from, the members nothing chosen takes }. A duplicate counts wherever its path was ticked (another
+   * group or section, or a folder around it); a set of similar photos (p1, p2, …) only through its own list. */
+  function planned(chosen, taker, ticked) {
+    const plan = new Map(chosen.map((it) => [it.path, { ids: [], sets: new Map() }])), free = new Map();
+    for (const [id, o] of items) {
+      if (!o.path) continue;
+      const by = taker(o.path);
+      if (by) plan.get(by).ids.push(id);
+      if (!o.set) continue;
+      if (!free.has(o.set)) free.set(o.set, []);
+      if (!by) free.get(o.set).push(o);
+      else if (!/^p\d+$/.test(o.set) || (ticked.has(o.path) && ticked.get(o.path).has(o.set))) plan.get(by).sets.set(o.set, free.get(o.set));
     }
+    return plan;
+  }
+  /** Why removing `it` would take the last copy of something, or null. */
+  function lastCopy(it, { sets }) {
+    for (const others of sets.values()) if (!others.some(survives)) return it.set ? 'It is the last copy, so it was kept.' : 'It is, or holds, the last copy of a duplicate file, so it was kept.';
     return null;
   }
   const survives = (o) => {

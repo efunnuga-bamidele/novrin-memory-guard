@@ -1,23 +1,27 @@
 'use strict';
 // Space Lens: how much of the disk each folder in the home folder uses, as a tree small enough to draw.
 const fs = require('fs');
+const path = require('path');
+const cloud = require('../cloud');
 const policy = require('../policy');
 const { used, children } = require('../walk');
 
 /** Per folder the `wide` largest entries of at least `min` bytes are kept, `deep` levels down, `nodes` in all. */
 const LIMITS = { wide: 40, deep: 5, min: 1e6, nodes: 6000 };
 const UNREAD = 'Memory Guard could not look inside, so it stays where it is.';
-const HOLDS_LIBRARY = 'There is a photo or media library inside.';
+const HOLDS_LIBRARY = 'There is a photo or media library, or a cloud folder, inside.';
+const IN_LIBRARY = 'Apps keep their data here. Use Junk Cleanup or Applications for this folder.';
+const AN_APP = 'Use Applications to uninstall this.';
 
 /** The tree under `home`: { path, name, bytes, dir, children, rest, restCount }. `rest` is what a folder holds
  * besides its listed children. `unread`: the folder could not be opened. `partial`: something below it could not.
- * `libraries` holds the nodes with a photo or media library somewhere inside. */
+ * `libraries` holds the nodes with a photo or media library, or a cloud folder, somewhere inside. */
 function grow(home, { progress = () => {}, unreadable = () => {}, limits = LIMITS } = {}) {
   const top = fs.lstatSync(home), seen = new Set(), libraries = new Set();
-  function folder(path, name, st, depth) {
-    progress(path);
-    const node = { path, name, bytes: used(st), dir: true, children: [], rest: 0, restCount: 0 };
-    const list = children(path, (p) => { if (p === path) node.unread = true; else node.partial = true; unreadable(p); });
+  function folder(at, name, st, depth) {
+    progress(at);
+    const node = { path: at, name, bytes: used(st), dir: true, children: [], rest: 0, restCount: 0 };
+    const list = children(at, (p) => { if (p === at) node.unread = true; else node.partial = true; unreadable(p); });
     const kept = [];
     for (const c of list) {
       if (c.stat.dev !== top.dev) continue;
@@ -25,7 +29,7 @@ function grow(home, { progress = () => {}, unreadable = () => {}, limits = LIMIT
       if (c.stat.isDirectory()) {
         n = folder(c.path, c.name, c.stat, depth + 1);
         if (n.unread || n.partial) node.partial = true;
-        if (libraries.has(n) || policy.LIBRARY_PACKAGE.test(c.name)) libraries.add(node);
+        if (libraries.has(n) || policy.LIBRARY_PACKAGE.test(c.name) || policy.CLOUD.test(c.name)) libraries.add(node);
       } else {
         const linked = c.stat.isFile() && c.stat.nlink > 1;
         n = { path: c.path, name: c.name, bytes: linked && seen.has(c.stat.ino) ? 0 : used(c.stat), dir: false, children: [], rest: 0, restCount: 0 };
@@ -79,9 +83,10 @@ async function scan(ctx) {
   const { tree, libraries } = grow(home, { progress: (p) => ctx.progress(p), unreadable });
   const items = below(tree).map(({ node }) => ({
     path: node.path, name: node.name, bytes: node.bytes, mode: 'trash', selected: false,
-    blocked: policy.check(node.path, 'trash', home) || (node.unread && UNREAD) || (libraries.has(node) && HOLDS_LIBRARY) || undefined,
+    blocked: (/^Library\//i.test(node.path.slice(home.length + 1)) && IN_LIBRARY) || (/^Applications\//i.test(node.path.slice(home.length + 1)) && AN_APP) || policy.check(node.path, 'trash', home) || (node.unread && UNREAD) || (libraries.has(node) && HOLDS_LIBRARY) || undefined,
   }));
   const limits = [...areas].map(([area, whole]) => `${!area ? 'Your home folder could not be read' : whole ? `${area} could not be read` : `Some of ${area} could not be read`}, so its size is not fully counted. Full Disk Access may let Memory Guard read it.`);
+  for (const d of await cloud.synced(ctx.run, home)) limits.push(`${path.basename(d)} is only shown, because iCloud keeps it in step with your other devices.`);
   const disk = fs.statfsSync(home);
   return { groups: [{ id: 'tree', title: 'Files and folders', items }], limits,
     data: { tree, disk: { total: disk.blocks * disk.bsize, free: disk.bavail * disk.bsize } } };
