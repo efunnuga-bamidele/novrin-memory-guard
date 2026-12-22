@@ -28,16 +28,28 @@ import AppKit
         case "close": app.window?.performClose(nil)
         case "show": app.show(id)
         case "popover": app.menuBar?.toggle()
+        case "key": press(words.dropFirst().first.flatMap(UInt16.init) ?? 53)
+        case "remove": Task { await app.care.remove(app.care.here.result?.items().filter { $0.blocked == nil && $0.path?.hasSuffix(words.last!) == true }.map(\.id) ?? [], in: app.care.current); write() }
+        case "quit": NSApp.terminate(nil)
         case "scan": Task { app.care.open(id); await app.care.scan(id)?.value; write() }; return
         default: break
         }
         write()
     }
+    /// Through the app's own queue, as a real key press would come: to the question when there is one.
+    private func press(_ code: UInt16) {
+        guard let window = app.window?.attachedSheet ?? app.window else { return }
+        let text = [36: "\r", 49: " ", 53: "\u{1B}"][code] ?? ""
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                            context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) { NSApp.postEvent(event, atStart: false) }
+        }
+    }
     private func write() {
         let here = app.care.here
         let state: [String: Any] = ["window": app.window?.isVisible ?? false, "windowNumber": app.window?.windowNumber ?? 0,
             "dock": NSApp.activationPolicy() == .regular, "popover": app.menuBar?.isOpen ?? false, "popoverNumber": app.menuBar?.popoverWindow ?? 0,
-            "section": app.care.current.rawValue, "phase": "\(here.phase)", "error": here.error ?? "", "found": here.result?.items().map { $0.path ?? $0.name } ?? []]
+            "section": app.care.current.rawValue, "asking": app.window?.attachedSheet != nil, "removing": app.care.isRemoving, "toast": app.care.toast ?? "", "phase": "\(here.phase)", "error": here.error ?? "", "found": here.result?.items().map { $0.path ?? $0.name } ?? []]
         try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys, .withoutEscapingSlashes])
             .write(to: URL(fileURLWithPath: folder + "/state.json"), options: .atomic)
     }
