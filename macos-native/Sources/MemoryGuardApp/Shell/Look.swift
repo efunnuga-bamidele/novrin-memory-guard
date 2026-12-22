@@ -4,6 +4,12 @@ import SwiftUI
 
 /// What the views say and how they lay tiles out, without a view.
 enum Look {
+    /// The row an arrow key goes to: the first or last one when none in the list is chosen, and no further than the ends.
+    static func next<ID: Equatable>(_ rows: [ID], after picked: ID?, by step: Int) -> ID? {
+        guard let at = rows.firstIndex(where: { $0 == picked }) else { return step > 0 ? rows.first : rows.last }
+        return rows[min(max(at + step, 0), rows.count - 1)]
+    }
+
     /// Equal rows that are always full: 5 in 3 columns is 3 and 2, never 3 and 2 with a hole. A wide tile has its own row.
     static func rows(_ tiles: [Tile], columns: Int) -> [[Tile]] {
         var out: [[Tile]] = [], run: [Tile] = []

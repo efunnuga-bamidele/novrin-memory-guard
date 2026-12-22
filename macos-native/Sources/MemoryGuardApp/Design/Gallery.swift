@@ -24,7 +24,9 @@ import SwiftUI
         window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden; window.isReleasedWhenClosed = false
         let model = stand.model
         let actions = ShellActions(reveal: { model.say("Would show \($0)") }, openPrivacy: { model.say("Would open \($0.rawValue)") })
-        window.contentView = NSHostingView(rootView: RootView(model: model).environment(\.shellActions, actions))
+        let host = NSHostingView(rootView: RootView(model: model).environment(\.shellActions, actions))
+        host.sizingOptions = [] // as in the app
+        window.contentView = host
         window.setContentSize(size); window.center(); window.orderFrontRegardless()
         let closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in MainActor.assumeIsolated { leave() } }
         print("pid \(getpid()) window \(window.windowNumber)"); fflush(stdout)

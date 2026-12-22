@@ -8,6 +8,7 @@ struct ReviewPage: View {
     @Bindable var manager: ReviewManager
     @State private var picked: ItemID?
     @FocusState private var isSearching: Bool
+    @FocusState private var isOnList: Bool
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var state: SectionState { model.state(manager.section) }
@@ -100,16 +101,38 @@ struct ReviewPage: View {
                 }
                 .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(selection: $picked) {
-                    ForEach(rows.prefix(manager.shown)) { FileRow(item: $0, state: state, theme: theme).tag($0.id).listRowSeparator(.hidden) }
-                    if rows.count > manager.shown { Button("Show more (\((rows.count - manager.shown).formatted()) left)") { manager.showMore() }.frame(maxWidth: .infinity).listRowSeparator(.hidden) }
+                list(Array(rows.prefix(manager.shown)), more: rows.count - manager.shown)
+            }
+        }
+    }
+
+    /// Not a `List`: next to a text field, its table and the window ask each other for layout until AppKit gives up and quits the app.
+    private func list(_ rows: [CareItem], more: Int) -> some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(rows) { item in
+                        FileRow(item: item, state: state, theme: theme).padding(.horizontal, 10)
+                            .background(item.id == picked ? theme.glow.color.opacity(isOnList ? 0.16 : 0.08) : .clear, in: .rect(cornerRadius: 9, style: .continuous))
+                            .contentShape(.rect).onTapGesture { picked = item.id; isOnList = true }
+                            .accessibilityElement(children: .contain).accessibilityAddTraits(item.id == picked ? .isSelected : [])
+                    }
+                    if more > 0 { Button("Show more (\(more.formatted()) left)") { manager.showMore() }.padding(Space.m) }
                 }
-                .listStyle(.inset).scrollContentBackground(.hidden).disabled(state.isRemoving)
-                .onKeyPress(.space) { // the arrows choose a row, Space ticks it
-                    guard let picked, let item = rows.first(where: { $0.id == picked }), Rules.isTickable(item) else { return .ignored }
-                    if state.ticked.remove(picked) == nil { state.ticked.insert(picked) }
-                    return .handled
-                }
+                .padding(.horizontal, 10).padding(.bottom, 10)
+            }
+            .disabled(state.isRemoving)
+            .focusable().focusEffectDisabled().focused($isOnList)
+            .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in // the arrows choose a row, Space ticks it
+                guard let next = Look.next(rows.map(\.id), after: picked, by: press.key == .upArrow ? -1 : 1) else { return .ignored }
+                picked = next
+                scroll.scrollTo(next)
+                return .handled
+            }
+            .onKeyPress(.space) {
+                guard let picked, let item = rows.first(where: { $0.id == picked }), Rules.isTickable(item) else { return .ignored }
+                if state.ticked.remove(picked) == nil { state.ticked.insert(picked) }
+                return .handled
             }
         }
     }

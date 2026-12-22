@@ -32,4 +32,10 @@ import Testing
         #expect(Look.needsPrivacy(result(unread: true)) && Look.needsPrivacy(result(unread: false, limits: ["Allow Full Disk Access."])))
         #expect(!Look.needsPrivacy(result(unread: false, limits: ["Desktop could not be read."])))
     }
+    @Test func theArrowKeysStayInTheList() {
+        let rows = ["a", "b", "c"]
+        #expect(Look.next(rows, after: nil, by: 1) == "a" && Look.next(rows, after: "gone", by: -1) == "c")
+        #expect(Look.next(rows, after: "a", by: 1) == "b" && Look.next(rows, after: "c", by: 1) == "c" && Look.next(rows, after: "a", by: -1) == "a")
+        #expect(Look.next([String](), after: "a", by: 1) == nil)
+    }
 }
