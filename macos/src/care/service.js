@@ -148,7 +148,7 @@ function create({ home, trash, confirm, send = () => {}, log = () => {}, thumb =
           try {
             if (it.mode === 'delete') await fs.promises.rm(it.path, { recursive: true, force: false, maxRetries: 1 });
             else await trash(it.path);
-          } catch (e) { why = /EPERM|EACCES|permission|not allowed/i.test(`${e.code} ${e.message}`) ? 'macOS did not allow it.' : 'It could not be removed.'; }
+          } catch (e) { why = e.why ? e.why : /EPERM|EACCES|permission|not allowed/i.test(`${e.code} ${e.message}`) ? 'macOS did not allow it.' : 'It could not be removed.'; }
         }
         if (why && why !== GONE) { failed.push({ id: it.id, name: it.name, why }); if (isApp(it)) kept.add(it.meta.app); }
         else {

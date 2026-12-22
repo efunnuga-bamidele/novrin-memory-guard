@@ -86,10 +86,12 @@ async function helpers(run, apps) {
   return { list: list.filter((x) => x.id), unsure };
 }
 
-/** Whether a Library entry carries this id: `<id>`, `<id>.…`, or a shared container `<team>.<id>` / `group.<id>`. */
+/** Whether a Library entry carries this id: `<id>`, `<id>.…`, or with the maker's team id in front:
+ * a shared container `<team>.<id>` / `group.<id>`, or a helper's own container `<team>.<id>.…`. */
 function carries(name, id, area, fold = (x) => x) {
   const n = fold(name), i = fold(id);
-  return n === i || n.startsWith(`${i}.`) || (area === 'Group Containers' && fold(bare(name)) === i);
+  const own = area === 'Containers' || area === 'Application Scripts' ? fold(name.replace(/^[A-Z0-9]{10}\./, '')) : n;
+  return n === i || n.startsWith(`${i}.`) || own === i || own.startsWith(`${i}.`) || (area === 'Group Containers' && fold(bare(name)) === i);
 }
 const lower = (x) => x.toLowerCase();
 

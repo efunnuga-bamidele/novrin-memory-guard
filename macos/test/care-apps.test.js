@@ -242,3 +242,9 @@ test('apps: a browser\'s profile is shown as staying, and its other data can sti
   assert.match(items.find((i) => i.path.includes('Application Support')).blocked, /passwords/);
   assert.equal(items.find((i) => i.path.includes('Preferences')).blocked, undefined);
 });
+
+test('apps: a helper\'s container with the team id in front belongs to its app; a stranger\'s does not', async (t) => {
+  const r = rig(t); r.app('Foo', 'com.foo.app');
+  for (const p of ['Containers/ABCDE12345.com.foo.app.Helper', 'Application Scripts/ABCDE12345.com.foo.app', 'Containers/ABCDE12345.com.foo.apple', 'Containers/ABCDE12345.org.com.foo.app']) r.put(`Library/${p}/x`);
+  assert.deepEqual(dataOf(await r.scan(), 'com.foo.app'), ['Application Scripts/ABCDE12345.com.foo.app', 'Containers/ABCDE12345.com.foo.app.Helper']);
+});
