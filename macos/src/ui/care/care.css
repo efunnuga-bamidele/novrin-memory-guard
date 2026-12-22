@@ -64,13 +64,13 @@ body{transition:--a .7s ease,--b .7s ease,--d .7s ease;display:block;position:re
 .head{text-align:center;animation:sharpen .5s both}.head h1{font-size:28px;font-weight:400;margin:0 0 6px}.head p{margin:0;color:rgba(255,255,255,.68)}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;max-width:1080px;width:100%;margin:0 auto}
 .cards.smart{grid-template-columns:repeat(6,1fr)}.cards.smart .card{grid-column:span 2}.cards.smart .card.wide{grid-column:span 3}
-.card{position:relative;overflow:hidden;min-height:180px;padding:18px;border-radius:18px;border:1px solid rgba(255,255,255,.14);background:linear-gradient(150deg,rgba(255,255,255,.14),rgba(255,255,255,.05));display:flex;flex-direction:column;justify-content:flex-end;
+.card{position:relative;overflow:hidden;min-height:190px;padding:18px;border-radius:18px;border:1px solid rgba(255,255,255,.14);background:linear-gradient(150deg,rgba(255,255,255,.14),rgba(255,255,255,.05));display:flex;flex-direction:column;justify-content:flex-end;
   animation:rise .65s cubic-bezier(.2,1.1,.35,1) both;animation-delay:calc(var(--i)*75ms + 80ms);transition:border-color .25s,background-color .25s}
 @keyframes rise{from{opacity:0;filter:blur(8px);transform:translateY(40px) scale(.95)}to{opacity:1;filter:none;transform:none}}
 .card:hover{border-color:rgba(255,255,255,.34);background-color:rgba(255,255,255,.05)}
-.card-em{position:absolute;right:-26px;top:-30px;width:130px;transition:transform .6s cubic-bezier(.3,1.4,.5,1)}.card:hover .card-em{transform:translate(-8px,8px) rotate(-6deg) scale(1.06)}
+.card-em{position:absolute;right:-22px;top:-30px;width:112px;transition:transform .6s cubic-bezier(.3,1.4,.5,1)}.card:hover .card-em{transform:translate(-8px,8px) rotate(-6deg) scale(1.06)}
 .card-name{position:absolute;left:18px;top:16px;font-size:13px;color:rgba(255,255,255,.75)}
-.card h2{position:relative;font-size:22px;font-weight:600;margin:0 0 4px;max-width:88%}.card p{position:relative;margin:0;font-size:13px;color:rgba(255,255,255,.68);min-height:17px}
+.card h2{position:relative;font-size:19px;font-weight:600;line-height:1.2;margin:0 0 4px}.smart .card h2{font-size:22px}.card p{position:relative;margin:0;font-size:13px;color:rgba(255,255,255,.68);min-height:17px}
 .card-row{position:relative;display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:12px;min-height:30px}.card-row .tick{margin-right:auto}
 .chip-btn{height:30px;padding:0 14px;border-radius:9px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.16);font-size:13px;font-weight:600;transition:background-color .15s,transform .2s}.chip-btn:hover{background:rgba(255,255,255,.28)}.chip-btn:active{transform:scale(.95)}.chip-btn:disabled{opacity:.45;cursor:default}
 .tick{appearance:none;width:18px;height:18px;flex:none;margin:0;border-radius:6px;border:1.5px solid rgba(255,255,255,.55);background:none;position:relative;cursor:pointer;transition:background-color .15s,transform .25s cubic-bezier(.3,1.6,.5,1)}
@@ -116,3 +116,4 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .tools{position:absolute;right:20px;bottom:16px;display:flex;gap:8px;z-index:3}.tools .indicator{display:none}
 #memoryPage .round{left:50%}
 @media (max-width:900px){.idle{gap:20px}.intro h1{font-size:34px}.panes{grid-template-columns:150px 170px 1fr}}
+.card.across{grid-column:1/-1;min-height:0}.card.across .card-row{justify-content:flex-start;flex-wrap:wrap;padding-right:90px}

@@ -30,15 +30,15 @@
       return { headline: result.groups.some((g) => g.unread) ? 'Some browsing data could not be read' : 'No browsing data found', sub: 'You can still check app permissions and malware below.' };
     },
     tiles,
-    // Tiles hold one button each and the permissions card needs one for each pane, so the cards are drawn here.
+    // Tiles hold one button each and the permissions card (full width) needs one for each pane, so the cards are drawn here.
     render(host, result, api) {
       const cards = api.el('div', 'cards');
       tiles(result).forEach((t, i) => {
-        const card = api.el('section', 'card'); card.style.setProperty('--i', i);
+        const card = api.el('section', `card${t.links ? ' across' : ''}`); card.style.setProperty('--i', i);
         card.append(api.emblem('protection', 'card-em'), api.el('h2', null, t.title), api.el('p', null, t.sub));
         const buttons = t.links ? t.links.map((l) => api.button('chip-btn', l.name, () => window.care.openPrivacy(l.id)))
           : [api.button('chip-btn', t.button || 'Review', () => (t.onClick ? t.onClick(api) : api.review(t.groups)))];
-        for (let n = 0; n < buttons.length; n += 2) { const row = api.el('div', 'card-row'); row.append(...buttons.slice(n, n + 2)); card.append(row); }
+        const row = api.el('div', 'card-row'); row.append(...buttons); card.append(row);
         cards.append(card);
       });
       host.append(cards);

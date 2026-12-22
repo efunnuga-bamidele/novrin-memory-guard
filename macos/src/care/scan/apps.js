@@ -157,7 +157,7 @@ async function scan(ctx, { folders = defaultFolders(ctx.home) } = {}) {
     const running = ps == null ? null : programs.some((c) => c.startsWith(`${app.path}/`));
     const busy = running ? `Quit ${app.name} first.` : running == null ? 'Memory Guard could not tell whether it is running. Scan again.' : null;
     const twin = found.apps.some((o) => o !== app && o.id === app.id) ? `Another copy of ${app.name} uses this too.` : null;
-    const add = (item, blocked) => { uninstall.push({ mode: 'trash', ...item, ...(blocked ? { blocked } : {}), meta: { app: app.id } }); return item.bytes; };
+    const add = (item, blocked) => { uninstall.push({ mode: 'trash', ...item, ...(blocked ? { blocked } : {}), meta: { app: app.id }, quit: path.basename(app.path).replace(/\.app$/i, '') }); return item.bytes; };
     const bytes = add({ path: app.path, name: app.name, bytes: size(app.path, () => limits.add('Parts of some apps could not be read, so they may be larger than shown.')),
       kind: 'App', detail: app.version ? `Version ${app.version}` : undefined }, busy || policy.check(app.path, 'trash', home));
     let dataBytes = 0;

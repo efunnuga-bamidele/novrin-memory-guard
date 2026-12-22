@@ -227,3 +227,8 @@ test('window: updates say what was found, what was not checked, and that nothing
   const bad = windowRig(result, { checkUpdates: { ok: false, error: 'Offline.' } });
   await bad.press('Check for updates'); assert.deepEqual(bad.toasts, ['Offline.']); assert.match(bad.text(), /Check for updates/);
 });
+
+test('apps: the bundle and its data carry the name the removal checks for once more', () => {
+  const src = require('fs').readFileSync(require.resolve('../src/care/scan/apps'), 'utf8');
+  assert.match(src, /meta: \{ app: app\.id \}, quit: path\.basename\(app\.path\)/);
+});
