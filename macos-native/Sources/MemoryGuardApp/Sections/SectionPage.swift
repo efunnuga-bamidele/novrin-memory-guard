@@ -18,6 +18,7 @@ struct Tile: Identifiable {
         case act(String)
         case privacy(PrivacyPane)
         case rescan
+        case run(@MainActor () -> Void)
     }
     struct Button { let title: String; let action: Action }
     let title: String

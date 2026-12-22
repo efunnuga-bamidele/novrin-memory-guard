@@ -1,6 +1,6 @@
 import CareCore
 import CareScanners
-import Foundation
+import SwiftUI
 
 @MainActor let allPages: [any SectionPage] = [SmartPage(), CleanupPage(), ProtectionPage(), PerformancePage(), AppsPage(), ClutterPage(), LensPage(), MemoryPlace()]
 
@@ -103,9 +103,10 @@ struct PerformancePage: SectionPage {
 }
 
 struct AppsPage: SectionPage {
-    let id = SectionID.apps, title = "Applications", verb = "Going through your apps…"
+    let id = SectionID.apps, title = "Applications", verb = "Going through your apps…", canClean = false
     let tagline = "Remove apps completely, and see which ones have a newer version."
     let features = ["Uninstall an app together with its data", "Find what deleted apps left behind", "Check for newer versions"]
+    let desk = AppsDesk()
 
     private func counts(_ result: CareResult) -> (apps: Int, left: [CareItem]) {
         (result.items([AppsScanner.uninstallGroup]).filter { $0.kind == .app }.count, result.items([AppsScanner.leftoversGroup]))
@@ -119,11 +120,21 @@ struct AppsPage: SectionPage {
         let n = counts(result).apps
         return Summary(n > 0 ? "\(Rules.plural(n, "app")) on this Mac" : "No apps to list", "Nothing is removed until you choose it and confirm.")
     }
-    func tiles(_ result: CareResult) -> [Tile] {
+    func resultsView(_ result: CareResult, _ model: CareModel) -> AnyView? {
+        AnyView(AppsResults(result: result, tiles: tiles(result, model), desk: desk, model: model))
+    }
+    private func updates(_ result: CareResult, _ model: CareModel) -> Tile {
+        let report = desk.report(result), hasMore = desk.isChecking || report != nil
+        return Tile(title: "Updates", sub: desk.isChecking ? "Checking…" : report.map(AppsRules.updates) ?? desk.failure ?? "Asks each app’s update address, the App Store and Homebrew",
+                    buttons: [.init(title: hasMore ? "Show" : "Check for updates", action: .run {
+                        if hasMore { desk.open(.updates, result) } else { Task { await desk.check(result, model) } }
+                    })])
+    }
+    private func tiles(_ result: CareResult, _ model: CareModel) -> [Tile] {
         let n = counts(result)
         return [Tile(title: "Uninstall apps", sub: n.apps > 0 ? "\(Rules.plural(n.apps, "app")), \(Rules.size(result.items([AppsScanner.uninstallGroup]))) with their data" : "No apps to list",
-                     buttons: n.apps > 0 ? review(AppsScanner.uninstallGroup, "Choose apps") : []),
-                Tile(title: "Leftovers", sub: leftovers(result), buttons: n.left.isEmpty ? [] : review(AppsScanner.leftoversGroup))]
+                     buttons: n.apps > 0 ? [.init(title: "Choose apps", action: .run { desk.open(.uninstall, result) })] : []),
+                Tile(title: "Leftovers", sub: leftovers(result), buttons: n.left.isEmpty ? [] : review(AppsScanner.leftoversGroup)), updates(result, model)]
     }
     func smart(_ result: CareResult, ticked: Set<ItemID>) -> SmartAnswer? {
         let n = counts(result)
