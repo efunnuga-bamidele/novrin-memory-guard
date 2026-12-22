@@ -168,7 +168,7 @@ import Testing
             return [ItemGroup(id: "d", title: "D", items: files.map { row($0, 4, set: "s") }), ItemGroup(id: "l", title: "L", items: files.map { row($0, 4) })]
         }
         let groups = try await r.groups(), service = r.service
-        r.answer.value = { Task { await service.scan(.clutter) }; try? await Task.sleep(for: .milliseconds(60)); return true }
+        r.answer.value = { [weak service] in Task { await service?.scan(.clutter) }; try? await Task.sleep(for: .milliseconds(60)); return true }
         _ = try await r.remove(groups[1].items)
         #expect(scans.value == 2 && r.trashed.value.isEmpty)
     }
