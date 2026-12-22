@@ -1,17 +1,22 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Memory Guard</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; script-src 'self'">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="ui/care/care.css">
 </head><body>
 <div class="backdrop" aria-hidden="true"><div class="glow blue"></div><div class="glow teal"></div><div class="glow violet"></div></div>
-<nav aria-label="Pages">
+
+<div class="titlebar"><button id="again" class="ghost" hidden>↺ Start over</button><span id="crumb"></span></div>
+<nav id="side" aria-label="Sections"></nav>
+<main id="stage"></main>
+<section id="memoryPage" aria-label="Memory" hidden>
+<div class="tools" role="toolbar" aria-label="Memory">
   <span class="indicator" id="indicator" aria-hidden="true"></span>
   <button class="rail on" id="home" title="Check-up" aria-label="Check-up" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20V11M10 20V5M16 20v-7M22 20H2"/></svg></button>
   <button class="rail" id="railApps" title="Apps" aria-label="Apps"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></button>
   <button class="rail" id="railHistory" title="History" aria-label="History"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg></button>
-  <div class="spacer"></div>
   <button class="rail" id="gear" title="Settings" aria-label="Settings"><svg viewBox="0 0 120 120" aria-hidden="true"><path d="M48.9 23.7 L51.1 9.8 L68.9 9.8 L71.1 23.7 L77.8 26.4 L89.3 18.2 L101.8 30.7 L93.6 42.2 L96.3 48.9 L110.2 51.1 L110.2 68.9 L96.3 71.1 L93.6 77.8 L101.8 89.3 L89.3 101.8 L77.8 93.6 L71.1 96.3 L68.9 110.2 L51.1 110.2 L48.9 96.3 L42.2 93.6 L30.7 101.8 L18.2 89.3 L26.4 77.8 L23.7 71.1 L9.8 68.9 L9.8 51.1 L23.7 48.9 L26.4 42.2 L18.2 30.7 L30.7 18.2 L42.2 26.4 Z M60 44 A16 16 0 1 0 60 76 A16 16 0 1 0 60 44 Z" fill="currentColor" fill-rule="evenodd" stroke="currentColor" stroke-width="6" stroke-linejoin="round"/></svg></button>
-</nav>
-<main>
+</div>
+<div class="mem-main">
   <h1 class="headline hidden" id="headline" aria-live="polite"></h1>
   <div class="grid" id="tiles">
     <div class="hero" id="hero">
@@ -23,12 +28,23 @@
     </div>
   </div>
   <div class="sr" id="announce" aria-live="polite"></div>
-</main>
+</div>
 <div class="round" id="round">
   <div class="halo" id="halo" aria-hidden="true"></div>
   <svg class="ring" viewBox="0 0 104 104" aria-hidden="true"><circle class="track" cx="52" cy="52" r="47"/><circle class="prog zero first" id="ring" cx="52" cy="52" r="47" pathLength="1"/></svg>
   <button class="face-btn" id="check" aria-label="Check">Check</button>
 </div>
+</section>
+<div id="go" class="go"><div class="aura" aria-hidden="true"></div>
+  <svg viewBox="0 0 104 104" aria-hidden="true"><circle class="track" cx="52" cy="52" r="48"/><circle id="goRing" class="prog" cx="52" cy="52" r="48" pathLength="1"/></svg>
+  <button id="goBtn" type="button">Scan</button></div>
+<section id="manager" aria-label="Review" hidden>
+  <header><button id="back" class="link" type="button">‹ Back</button><b id="managerTitle"></b>
+    <span class="tools-right"><input id="find" type="search" placeholder="Search" aria-label="Search"><label>Sort by <select id="sort"><option value="size">Size</option><option value="name">Name</option><option value="date">Oldest first</option></select></label></span></header>
+  <div class="panes"><div id="areas"></div><div id="filters"></div><div id="files"></div></div>
+  <footer><span id="picked" aria-live="polite"></span><button id="removeBtn" type="button">Remove</button></footer>
+</section>
+<div id="toast" role="status"></div>
 <div class="scrim" id="appsSheet"><div class="sheet" role="dialog" aria-modal="true" aria-label="Quit an app">
   <h2>Quit an app</h2>
   <p class="note">Memory Guard asks the app to quit. Browsers reopen their tabs next time; unsaved work in other apps may be lost.</p>
@@ -45,4 +61,14 @@
 <script src="view.js"></script>
 <script src="ui/ui.js"></script>
 <script src="renderer.js"></script>
+<script src="ui/care/emblems.js"></script>
+<script src="ui/care/rules.js"></script>
+<script src="ui/care/shell.js"></script>
+<script src="ui/care/cleanup.js"></script>
+<script src="ui/care/protection.js"></script>
+<script src="ui/care/performance.js"></script>
+<script src="ui/care/apps.js"></script>
+<script src="ui/care/clutter.js"></script>
+<script src="ui/care/lens.js"></script>
+<script src="ui/care/begin.js"></script>
 </body></html>
