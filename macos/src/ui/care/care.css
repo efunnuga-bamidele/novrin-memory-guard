@@ -117,3 +117,4 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 #memoryPage .round{left:50%}
 @media (max-width:900px){.idle{gap:20px}.intro h1{font-size:34px}.panes{grid-template-columns:150px 170px 1fr}}
 .card.across{grid-column:1/-1;min-height:0}.card.across .card-row{justify-content:flex-start;flex-wrap:wrap;padding-right:90px}
+#stage.norun{padding-bottom:0}

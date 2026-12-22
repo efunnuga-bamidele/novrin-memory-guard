@@ -68,6 +68,7 @@ window.Care = (() => {
     marks();
     if (memory) return;
     stage.dataset.phase = s.phase;
+    stage.classList.toggle('norun', s.phase === 'results' && !!def.noRun);
     stage.replaceChildren({ idle: idlePage, scan: scanPage, results: resultsPage, done: donePage }[s.phase](def, s));
     goButton(def, s);
   }

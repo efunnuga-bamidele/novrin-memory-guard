@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0
+
+- Mac: Memory Guard now looks after the whole Mac, in a new window with a colour and a glass emblem for each section.
+  - **Smart Care** checks everything in one go and cleans only what you tick.
+  - **Junk Cleanup**: app and browser caches, logs, developer leftovers, Mail attachment copies and the Trash.
+  - **Protection**: browsing history and cookies, app permissions, and a shortcut to Novrin Shield for malware scans.
+  - **Performance**: background items with switches, login items and upkeep tasks.
+  - **Applications**: uninstall an app with its data, find leftovers of deleted apps, check for updates.
+  - **My Clutter**: duplicates, similar photos, large and old files, old downloads.
+  - **Space Lens**: a map of what fills your home folder.
+- Mac: a menu-bar monitor shows memory, processor, disk, battery and network.
+- Nothing is removed until you confirm. Personal files and apps go to the Trash; only caches, logs, browsing data and
+  the Trash itself are deleted for good. One copy of every duplicate always stays.
+- The memory check-up, warnings and log are unchanged, under Memory. Linux has no changes in this version.
+
 ## 1.2.0
 
 - Memory Guard for Mac: a menu-bar app (Electron, Apple Silicon and Intel .dmg files) that watches

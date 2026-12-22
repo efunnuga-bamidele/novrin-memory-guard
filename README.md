@@ -17,6 +17,11 @@ The first time you open it, macOS says it can't check the developer. Open System
 Privacy & Security, and click Open Anyway (on older macOS, right-click the app and choose Open). You
 only need to do this once.
 
+The window has a section for each kind of upkeep: Smart Care, Junk Cleanup, Protection, Performance, Applications, My
+Clutter, Space Lens and Memory. Nothing is removed until you confirm; personal files and apps go to the Trash. To let it
+check the Trash, Mail copies and Safari, turn on Memory Guard under System Settings, Privacy & Security, Full Disk Access.
+The safety rules are in `docs/mac-care/design.md`.
+
 It lives in the menu bar and watches macOS's own memory pressure level, plus free memory and swap.
 Five tiles show where you stand: memory, apps, swap, safety and history.
 

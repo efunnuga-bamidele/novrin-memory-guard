@@ -1,7 +1,7 @@
 {
   "name": "novrin-memory-guard-mac",
   "productName": "Novrin Memory Guard",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Novrin Memory Guard for Mac",
   "main": "src/main.js",
   "license": "MIT",

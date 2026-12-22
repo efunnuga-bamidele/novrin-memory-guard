@@ -8,7 +8,7 @@
 .apps-bar input,.apps-bar select{height:30px;border:1px solid #ddd6ea;border-radius:8px;padding:0 9px;background:#fff;color:#1d1930;font:inherit;font-size:13px}
 .apps-note{font-size:12px;line-height:1.45;color:#6d6680;margin:0 0 10px}
 .apps-row{display:flex;align-items:center;gap:8px}.apps-row .file{flex:1;min-width:0}.apps-data .file{min-height:40px;margin-left:30px}
-.apps-foot{position:sticky;bottom:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0 0;margin-top:8px;border-top:1px solid #e9e5f1;background:#fbfafd;font-size:13px;font-weight:600}
+.apps-foot{position:sticky;bottom:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0 16px;margin-top:8px;z-index:1;border-top:1px solid #e9e5f1;background:#fbfafd;font-size:13px;font-weight:600}
 .apps-pane :focus-visible{outline-color:var(--a)}`;
   const SORT = { size: (a, b) => b.bytes - a.bytes, name: (a, b) => a.app.name.localeCompare(b.app.name), used: (a, b) => (a.info.lastUsed || 0) - (b.info.lastUsed || 0) };
   const PROMISE = 'Memory Guard only looks. It never downloads or installs an update; you update from the app, the App Store or Homebrew.';
