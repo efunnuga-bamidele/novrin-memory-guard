@@ -173,6 +173,7 @@ struct Tiles: View {
         case .act(let name): Task { await model.act(id, name) }
         case .privacy(let pane): actions.openPrivacy(pane)
         case .rescan: model.scan(id)
+        case .run(let act): act()
         }
     }
 }

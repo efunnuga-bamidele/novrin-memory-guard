@@ -2,6 +2,7 @@ import Foundation
 import os
 import Testing
 @testable import CareCore
+import CareScanners
 @testable import MemoryGuardApp
 
 /// Holds whoever waits until it is opened.
@@ -131,5 +132,12 @@ private struct Scanner: SectionScanner {
         #expect(model.manager?.rows.count == 1 && model.manager?.allTicked == true && !model.showsButton)
         await model.scan(.cleanup)?.value
         #expect(model.manager == nil && model.state(.cleanup).phase == .results)
+    }
+    /// Ticking an app there would not tick its data.
+    @Test func theReviewPageLeavesAppsToTheirOwnPage() {
+        let groups = [AppsScanner.uninstallGroup, AppsScanner.leftoversGroup].map { CareGroup(id: $0, title: $0, items: []) }
+        let model = CareModel(service: CareService(CareDependencies(home: "/", run: ToolRunner { _, _, _ in nil }, trash: { _ in }, confirm: { _ in false }, openApps: { [] }, syncedFolders: { [] }), scanners: [:]))
+        #expect(model.reviewed(.apps, CareResult(groups: groups)).map(\.id) == [AppsScanner.leftoversGroup])
+        #expect(model.reviewed(.cleanup, CareResult(groups: groups)).count == 2)
     }
 }

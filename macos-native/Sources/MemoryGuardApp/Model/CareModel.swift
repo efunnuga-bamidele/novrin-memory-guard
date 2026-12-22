@@ -246,9 +246,14 @@ struct Finish: Sendable {
     // MARK: The manager, and everything else
 
     func review(_ id: SectionID, groups: [String] = []) {
-        guard let result = state(id).result, let group = groups.first ?? result.groups.first?.id else { return }
+        guard let result = state(id).result else { return }
         current = id
+        guard let group = groups.first ?? reviewed(id, result).first?.id else { return } // the section's own page then
         manager = ReviewManager(id, group, state(id))
+    }
+    /// The groups that the review page lists.
+    func reviewed(_ id: SectionID, _ result: CareResult) -> [CareGroup] {
+        result.groups.filter { !(pages[id]?.ownGroups.contains($0.id) ?? false) }
     }
     func closeManager() { if manager != nil { manager = nil } }
 

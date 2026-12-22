@@ -9,7 +9,7 @@ import SwiftUI
 /// `swift run DesignGallery [section] [state] [WIDTHxHEIGHT]`; the states are in `Scene`.
 /// Its files are in a made-up home in the temporary folder that goes when the gallery quits.
 @MainActor public enum Gallery {
-    enum Scene: String, CaseIterable { case start, scan, error, results, nothing, unread, review, removing, reviewremoving, failures, done, toast, calm, pressure, first, many }
+    enum Scene: String, CaseIterable { case start, scan, error, results, nothing, unread, review, removing, reviewremoving, failures, done, toast, calm, pressure, first, many, updates }
 
     public static func run() {
         let words = CommandLine.arguments.dropFirst(), app = NSApplication.shared
@@ -54,7 +54,11 @@ import SwiftUI
             }, confirm: { _ in
                 if scene == .removing || scene == .reviewremoving { try? await Task.sleep(for: .seconds(3600)) }
                 return true
-            }, openApps: { scene == .failures ? ["firefox"] : [] }, syncedFolders: { [] }, progress: { p in Task { @MainActor in link.model?.progress(p) } }), scanners: scanners))
+            }, openApps: { scene == .failures ? ["firefox"] : [] }, syncedFolders: { [] }, progress: { p in Task { @MainActor in link.model?.progress(p) } }), scanners: scanners, actions: [.apps: ["checkUpdates": { receiver, _ in
+                await (receiver as? AppUpdateReceiver)?.receive(AppUpdateReport(updates: [.init(name: "Kestrel", appID: "7", from: "8.0", to: "8.1.2", source: .app), .init(name: "Northwind", appID: "6", from: "7.4", to: "8.0", source: .store),
+                    .init(name: "Field Recorder", appID: nil, from: "2.1", to: "2.2", source: .homebrew(command: "brew upgrade --cask field-recorder"))], checked: 31, unchecked: 18))
+                return .done(nil)
+            }]]))
             link.model = model
             memory = try GalleryMemory.model(home, scene.rawValue) { link.model?.say($0) }
         }
@@ -70,6 +74,8 @@ import SwiftUI
             await scan?.value
             let all = model.state(id).result.map { Rules.tickAll(Rules.once($0.items()), [], on: true) } ?? []
             switch scene {
+            case .review where id == .apps: if let r = model.here.result { (model.pages[.apps] as? AppsPage)?.desk.open(.uninstall, r); model.here.ticked = Set(AppsRules.entries(r).dropFirst(1).prefix(1).flatMap(\.all).map(\.id)) }
+            case .updates: if let r = model.here.result { await (model.pages[.apps] as? AppsPage)?.desk.check(r, model) }
             case .review: model.review(id == .smart ? .cleanup : id)
             case .reviewremoving: model.review(id == .smart ? .cleanup : id); model.here.ticked.formUnion(all); await model.remove(Array(model.here.ticked), in: model.current)
             case .removing: if id != .smart { model.here.ticked.formUnion(all) }; await model.remove(model.chosen(id), in: id)
@@ -120,11 +126,12 @@ import SwiftUI
             case .performance:
                 return ScanFindings(groups: [try group("agents", "Background items") { try names.prefix(5).enumerated().map { try put("Library/LaunchAgents/\($0).plist", $1, 0.01, blocked: "") } }], limits: limits, data: PerformanceData(tasks: [], uptimeDays: 12))
             case .apps:
+                let names = ["Atelier", "The Remarkably Long Named Companion for Field Recordings and Interviews, Professional Edition"] + names.dropFirst() + (1...60).map { "Utility \($0)" }
                 return ScanFindings(groups: [
                     try group(AppsScanner.uninstallGroup, "Uninstall apps", "An app goes to the Trash together with its data.") { try names.enumerated().flatMap { n, name in
-                        [try put("Applications/\(name).app/Contents/Info.plist", name, [2140, 980, 733, 412, 268, 121, 64, 22][n], detail: "Version \(n + 1).\(n * 3 % 7)", days: n * 40 + 3, kind: .app, app: "com.example.\(n)"), try put("Library/Application Support/\(name)", "\(name) data", 60 + Double(n) * 9, kind: "Data", app: "com.example.\(n)")] } },
+                        [try put("Applications/\(name).app", name, 2140 / Double(n + 1), detail: "Version \(n + 1).\(n * 3 % 7)", days: n * 40 + 3, kind: .app, app: "com.example.\(n)", blocked: n == 2 ? "Quit \(name) first." : nil), try put("Library/Application Support/\(name)", "\(name) data", 60 + Double(n) * 9, kind: "App data", app: "com.example.\(n)", blocked: n == 2 ? "Quit \(name) first." : nil)] } },
                     try group(AppsScanner.leftoversGroup, "Leftovers", "Data of apps that are no longer here.") { try (0..<6).map { try put("Library/Application Support/Gone\($0)", ["Sundial", "Pocket Draft", "Marble", "Quillworks", "Tern", "Old Sync"][$0], 210 - Double($0) * 32) } },
-                ], limits: limits)
+                ], limits: limits, data: AppsData(apps: names.enumerated().map { n, name in .init(appID: "com.example.\(n)", name: name, version: "\(n + 1).\(n * 3 % 7)", path: "\(home)/Applications/\(name).app", bytes: 0, dataBytes: 0, isRunning: n == 2, lastUsed: n % 5 == 4 ? nil : Date(timeIntervalSinceNow: -86400 * Double(n * 40 + 3))) }))
             case .clutter:
                 return ScanFindings(groups: [
                     try group("duplicates", "Duplicates", "The same file more than once. One copy always stays.") { try (0..<8).map { try put("Documents/Set\($0 / 2)/Copy \($0 % 2 + 1).mov", "Harbour walk \($0 / 2 + 1).mov", 340 - Double($0 / 2) * 70, set: "d\($0 / 2)") } },

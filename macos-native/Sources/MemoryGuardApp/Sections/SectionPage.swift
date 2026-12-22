@@ -18,6 +18,7 @@ struct Tile: Identifiable {
         case act(String)
         case privacy(PrivacyPane)
         case rescan
+        case run(@MainActor () -> Void)
     }
     struct Button { let title: String; let action: Action }
     let title: String
@@ -49,6 +50,8 @@ enum PrivacyPane: String {
     var verb: String { get }
     /// False hides the round button on the results: the page has its own.
     var canClean: Bool { get }
+    /// The groups that the section shows in a place of its own: the shared review page leaves them out.
+    var ownGroups: [String] { get }
     func summary(_ result: CareResult) -> Summary
     func tiles(_ result: CareResult) -> [Tile]
     func smart(_ result: CareResult, ticked: Set<ItemID>) -> SmartAnswer?
@@ -58,6 +61,7 @@ enum PrivacyPane: String {
 }
 extension SectionPage {
     var canClean: Bool { true }
+    var ownGroups: [String] { [] }
     func summary(_ result: CareResult) -> Summary { Summary(title) }
     func tiles(_ result: CareResult) -> [Tile] { [] }
     func smart(_ result: CareResult, ticked: Set<ItemID>) -> SmartAnswer? { nil }

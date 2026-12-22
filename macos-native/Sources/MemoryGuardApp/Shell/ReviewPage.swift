@@ -70,7 +70,7 @@ struct ReviewPage: View {
     }
     private var areas: some View {
         ScrollView { VStack(spacing: 2) {
-            ForEach(state.result?.groups ?? []) { group in
+            ForEach(state.result.map { model.reviewed(manager.section, $0) } ?? []) { group in
                 row(group.title, group.isUnread && group.items.isEmpty ? "–" : Rules.size(group.items), group.id == manager.group, isUnread: group.isUnread) { manager.open(group.id) }
             }
         }.padding(12).animation(Motion.slide(reduced), value: manager.group) }
