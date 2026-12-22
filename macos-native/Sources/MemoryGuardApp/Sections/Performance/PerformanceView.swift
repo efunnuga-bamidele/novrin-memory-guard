@@ -13,7 +13,7 @@ struct PerformanceView: View {
         let own = items.filter { !$0.item.isSystem }, system = items.filter(\.item.isSystem)
         VStack(alignment: .leading, spacing: 30) {
             VStack(alignment: .leading, spacing: Space.m) {
-                heading("Background items (\(items.count))", "Small programs that apps start for you. One you switch off stops now and stays off, unless its app turns it back on.")
+                heading(items.isEmpty ? "Background items" : "Background items (\(items.count))", "Small programs that apps start for you. One you switch off stops now and stays off, unless its app turns it back on.")
                 LazyVStack(spacing: 0) {
                     if own.isEmpty { Text(system.isEmpty ? BackgroundRow.none(result) : "None of your own.").font(Type.body).softText().frame(maxWidth: .infinity, minHeight: 54, alignment: .leading) }
                     rows(own)
