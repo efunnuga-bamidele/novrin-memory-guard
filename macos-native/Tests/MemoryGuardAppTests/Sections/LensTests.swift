@@ -79,6 +79,8 @@ private func node(_ path: String, _ bytes: Int, folder: Bool = true, _ children:
             Lens.summary(LensData(tree: node("/h", 3_100_000_000, unread: unread, partial: partial), disk: .init(total: 500_000_000_000, free: 200_000_000_000)))
         }
         #expect(summary() == Summary("Your home folder uses 3.1 GB", "200.0 GB free of 500.0 GB on this disk"))
+        let nothing = LensData(tree: node("/h", 0, partial: true), disk: .init(total: 5, free: 2))
+        #expect(Lens.summary(nothing).headline == "Your home folder could not be read", "not \"at least 0 KB\"")
         #expect(summary(partial: true).headline.contains("at least") && summary(unread: true).headline == "Your home folder could not be read" && Lens.summary(nil).headline == "Nothing was measured")
     }
     @MainActor @Test func comingBackReturnsToTheFolderAndANewScanStartsAtTheTop() {

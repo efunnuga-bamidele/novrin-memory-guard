@@ -44,7 +44,7 @@ enum Lens {
     static func summary(_ data: LensData?) -> Summary {
         guard let data else { return Summary("Nothing was measured") }
         let tree = data.tree, disk = data.disk
-        return Summary(tree.isUnread ? "Your home folder could not be read" : "Your home folder uses \(tree.isPartial ? "at least " : "")\(ByteText.short(tree.bytes))",
+        return Summary(tree.isUnread || tree.isPartial && tree.bytes == 0 ? "Your home folder could not be read" : "Your home folder uses \(tree.isPartial ? "at least " : "")\(ByteText.short(tree.bytes))",
                        "\(ByteText.short(disk.free)) free of \(ByteText.short(disk.total)) on this disk")
     }
 
